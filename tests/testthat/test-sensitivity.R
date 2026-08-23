@@ -7,7 +7,8 @@ test_that("full pipeline: LoB / LoD / LoQ match EP17-A2 and analytic values", {
   )
   res <- quietly_value(
     lob_lod_loq(summ, "sample", "mean", "sd", "n",
-                blank = c("blank_A", "blank_B"))
+                blank = c("blank_A", "blank_B"),
+                precision_model = "V04")
   )
 
   expect_s3_class(res, "sensitivity")
@@ -104,7 +105,9 @@ test_that("no-blank data returns only LoQ", {
     sd     = 0.05 + 0.10 * c(0.5, 1, 2, 5, 10, 20),
     n      = rep(5L, 6)
   )
-  res <- quietly_value(lob_lod_loq(summ, "sample", "mean", "sd", "n"))
+  res <- quietly_value(lob_lod_loq(
+    summ, "sample", "mean", "sd", "n", precision_model = "V04"
+  ))
   expect_true(is.na(res$lob))
   expect_true(is.na(res$lod))
   expect_num_equal(res$loq, 0.5, tolerance = 1e-3)
@@ -262,8 +265,51 @@ test_that("argument validation errors are raised", {
                            target_cv = 0), "'target_cv'")
   expect_error(lob_lod_loq(summ, "sample", "mean", "sd", "n",
                            target_cv = -0.1), "'target_cv'")
+  expect_error(lob_lod_loq(summ, "sample", "mean", "sd", "n",
+                           precision_model = "V10"), "'precision_model'")
+  expect_error(lob_lod_loq(summ, "sample", "mean", "sd", "n",
+                           precision_model = 4), "'precision_model'")
   expect_error(lob_lod_loq(summ, "missing_col", "mean", "sd", "n"),
                "not found")
   expect_error(lob_lod_loq(matrix(1:6, 2), "a", "b", "c", "d"),
                "data.frame")
+})
+
+test_that("automatic selection is stable on non-degenerate data", {
+  mu <- c(0.5, 1, 2, 5, 10, 20)
+  multiplier <- c(1.070, 1.027, 0.918, 0.949, 0.961, 0.991)
+  summ <- data.frame(
+    sample = paste0("L", seq_along(mu)),
+    mean = mu,
+    sd = (0.05 + 0.10 * mu) * multiplier,
+    n = rep(5L, length(mu))
+  )
+
+  res <- quietly_value(lob_lod_loq(
+    summ, "sample", "mean", "sd", "n", precision_model = "auto"
+  ))
+  aic <- sort(res$fit$fit$AIC)
+
+  expect_equal(res$model, "Model_8")
+  expect_gt(unname(aic[2L] - aic[1L]), 5)
+  expect_true(is.finite(res$loq))
+  expect_gt(res$loq, 0)
+})
+
+test_that("automatic selection handles exactly fitted nested models", {
+  mu <- c(0.5, 1, 2, 5, 10, 20)
+  summ <- data.frame(
+    sample = paste0("L", seq_along(mu)),
+    mean = mu,
+    sd = 0.05 + 0.10 * mu,
+    n = rep(5L, length(mu))
+  )
+
+  res <- quietly_value(lob_lod_loq(
+    summ, "sample", "mean", "sd", "n", precision_model = "auto"
+  ))
+
+  expect_true(res$model %in% paste0("Model_", 1:9))
+  expect_true(is.finite(res$loq))
+  expect_gt(res$loq, 0)
 })

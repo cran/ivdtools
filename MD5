@@ -1,13 +1,13 @@
-06d4ba26c31e4453e1aeb5f09ee20afb *DESCRIPTION
+53f3c4bb3df87dc7284029bc36b8fc3a *DESCRIPTION
 c5d17f56b3ea9bd1370b397965552cb5 *LICENSE
 b7133b5ca51e14ab027fc9c2cc357b3a *NAMESPACE
-079d6c24a5c2d7cd9222558c2dd447c4 *NEWS.md
+cb70422596b13770632e087a9a8b42f6 *NEWS.md
 8bd3a6538d1a9f37ea1947054d0e0ad5 *R/000-generics.R
 dfeac49e8eac0d43c6b5d7bd79b8471c *R/001-helpers.R
 a5e315caaafc5e1e6b30c0417154f658 *R/002-ivdtools-package.R
 d9e4ac2155cb7dc396cd12884d799484 *R/003-example-data.R
 73c5bc5f42cabf24cb9d46b539001c88 *R/004-outliers-and-normal.R
-e1a9073ba02e39554ffa9ffcfb99d4d1 *R/005-fit.R
+f0e4f0d8136bc5f11fe56bf4b92a59f9 *R/005-fit.R
 acf5a00c2ca77c2962b1a7ea42e30951 *R/006-bottle-anova.R
 7b074d872be8c4d98a4b692535b4e103 *R/007-method-comparison.R
 637b98901889610dd265d2b2a72643f7 *R/008-precision.R
@@ -17,7 +17,7 @@ a46f226c5203ffe8466639a42864d0f0 *R/010-qualitative-analysis.R
 3383cf6a6d135baceb39e469d116aacc *R/012-roc.R
 00ef401ce0c4e71710848f9d77b66847 *R/013-sample-size.R
 c8f4e66e9493dddf16723f9a3eac110e *R/014-stability.R
-671b59764af4a09f1a1a7d6fa80d2c76 *R/015-sensitivity.R
+3b8937f1f76ec8607cf1daf7d8c58204 *R/015-sensitivity.R
 b52aabe9a2757fc86742763db9dafc9b *build/partial.rdb
 b83fa24181e1e88967564e16d84749ce *build/vignette.rds
 e9cfa31acc288c41e29b0cfea9c36e7c *inst/WORDLIST
@@ -51,7 +51,7 @@ b259d7fb42de280bcf0b93112a8753d7 *man/kappa.fourfold_table.Rd
 71c703447de0424cefb237e8e164e328 *man/list_equation.Rd
 ce75043fe4152e7c7f5634e51cf864fd *man/list_sadler.Rd
 8c7309a125d55c10e5c429c33772e845 *man/list_westgard.Rd
-a702042e2cf26a04adce75db56866ab4 *man/lob_lod_loq.Rd
+aeff8e8270f69535bce41b0aece7e78a *man/lob_lod_loq.Rd
 7cc767177c9138c43bfa64254930c579 *man/mcnemar.fourfold_table.Rd
 8b968eb4ee8198f051d7e24ca167fb1b *man/mcr.Rd
 07815f47d64aeb92e8bff0292173762e *man/mkt.Rd
@@ -135,6 +135,6 @@ f8de4681a72fc9a50f5d96cb0d1f75c6 *tests/testthat/test-qc.R
 8325a56c8d8a8a4ba195bc8b0f03fb55 *tests/testthat/test-reference-outliers.R
 33a79598a38384539fde90cfc4257268 *tests/testthat/test-roc.R
 693f761a45b044f3c2fd46fd4cc681b0 *tests/testthat/test-sample-size.R
-d1e797f44b1f9bb246a89ba2678ce7a2 *tests/testthat/test-sensitivity.R
+0872773d829c85c5133ffd36b6d93ce1 *tests/testthat/test-sensitivity.R
 1a4aa8291d58bdc24ec9d444190123db *tests/testthat/test-stability.R
 594bb4fd51e903b150a293177116695d *vignettes/introduction.Rmd

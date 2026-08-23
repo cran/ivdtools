@@ -13,9 +13,10 @@
 #'   concentration `X` where the precision profile meets the target CV,
 #'   i.e. `sqrt(Var(X)) / X = target_cv`.
 #'
-#' The precision profile is fit internally with
-#' `fit_equation("sadler", ...)` (all 10 Sadler variance models; the best
-#' model by AIC is used for prediction).
+#' By default, the precision profile is fit internally with
+#' `fit_equation("sadler", ...)` (Sadler variance models 1--9; the best
+#' model by AIC is used for prediction). Set `precision_model` to a specific
+#' model ID when a fixed, cross-platform reproducible profile is required.
 #'
 #' Note that the LoQ reported here reflects **precision only**; bias is not
 #' included. If the precision-based LoQ is below the LoD, the LoQ is reported
@@ -40,6 +41,10 @@
 #'   the LoB (and then LoD) are computed from the pooled blank rows.
 #' @param target_cv  target coefficient of variation for the LoQ (default
 #'   `0.20`, i.e. 20%).
+#' @param precision_model precision-profile model. Use `"auto"` (default) to
+#'   select the best of Sadler models 1--9 by AIC, or one of `"V01"` through
+#'   `"V09"` to fit a specified model. Explicit selection is recommended when
+#'   the analysis protocol requires identical model choice across platforms.
 #' @param na.rm      remove rows with `NA` in any of the used columns?
 #'   (default `TRUE`).
 #' @param ...        reserved for future use.
@@ -56,8 +61,9 @@
 #'   \item{cp_lob, cp_lod}{the EP17 small-sample corrections for the LoB and
 #'     LoD multipliers.}
 #'   \item{target_cv}{the requested CV target.}
-#'   \item{fit}{the internal `fit_equation("sadler", ...)` result, or `NULL`.}
-#'   \item{model}{best Sadler model name (by AIC), or `NA`.}
+#'   \item{precision_model}{the requested precision-profile selection mode.}
+#'   \item{fit}{the internal `fit_equation()` result, or `NULL`.}
+#'   \item{model}{selected Sadler model name, or `NA`.}
 #'   \item{notes}{character vector of any conditions encountered.}
 #'
 #'   A warning is issued whenever a limit cannot be estimated (components set
@@ -92,6 +98,7 @@ lob_lod_loq <- function(data,
                         n_col      = "y_n",
                         blank      = NULL,
                         target_cv  = 0.20,
+                        precision_model = "auto",
                         na.rm      = TRUE,
                         ...) {
   cl <- match.call()
@@ -107,6 +114,17 @@ lob_lod_loq <- function(data,
   if (length(target_cv) != 1L || !is.numeric(target_cv) ||
       !is.finite(target_cv) || target_cv <= 0)
     stop("'target_cv' must be a single positive number.")
+  allowed_models <- c("auto", sprintf("V%02d", 1:9))
+  if (length(precision_model) != 1L || !is.character(precision_model) ||
+      is.na(precision_model))
+    stop("'precision_model' must be 'auto' or one of 'V01' through 'V09'.")
+  precision_model <- if (tolower(precision_model) == "auto") {
+    "auto"
+  } else {
+    toupper(precision_model)
+  }
+  if (!precision_model %in% allowed_models)
+    stop("'precision_model' must be 'auto' or one of 'V01' through 'V09'.")
 
   # ---- complete rows ----
   if (na.rm) {
@@ -159,16 +177,24 @@ lob_lod_loq <- function(data,
 
   fit <- NULL
   if (nrow(fit_data) >= 4L) {
-    fit <- fit_equation("sadler", fit_data,
+    eq <- if (precision_model == "auto") "sadler" else precision_model
+    fit <- fit_equation(eq, fit_data,
                         x = mean_col, y = "var", df_col = "df")
   } else if (is.null(blank)) {
     warning("Fewer than 4 non-blank levels; LoQ cannot be computed.")
   }
 
-  # forward variance function on the best-by-AIC Sadler model
+  # forward variance function on the selected Sadler model
   var_at <- function(mu) {
     if (is.null(fit)) return(rep(NA_real_, length(mu)))
-    suppressWarnings(pred <- stats::predict(fit$fit, newdata = as.numeric(mu)))
+    model_no <- if (precision_model == "auto") {
+      NULL
+    } else {
+      as.integer(sub("V", "", precision_model, fixed = TRUE))
+    }
+    suppressWarnings(pred <- stats::predict(
+      fit$fit, model.no = model_no, newdata = as.numeric(mu)
+    ))
     as.numeric(pred$Fitted)
   }
 
@@ -244,7 +270,12 @@ lob_lod_loq <- function(data,
 
   model <- NA_character_
   if (!is.null(fit)) {
-    model <- names(fit$fit$AIC)[which.min(fit$fit$AIC)]
+    model <- if (precision_model == "auto") {
+      names(fit$fit$AIC)[which.min(fit$fit$AIC)]
+    } else {
+      paste0("Model_", as.integer(sub("V", "", precision_model,
+                                      fixed = TRUE)))
+    }
   }
 
   structure(list(
@@ -256,6 +287,7 @@ lob_lod_loq <- function(data,
     B         = B,
     K         = K,
     target_cv = target_cv,
+    precision_model = precision_model,
     cp_lob    = cp_lob,
     cp_lod    = cp_lod,
     fit       = fit,
@@ -271,7 +303,10 @@ print.sensitivity <- function(x, ...) {
   cat("Limit of Blank / Detection / Quantitation (EP17-A2)\n")
 
   if (!is.null(x$fit) && !is.na(x$model)) {
-    cat(sprintf("Precision profile: Sadler; best model = %s\n", x$model))
+    selection <- if (!is.null(x$precision_model) &&
+                     x$precision_model != "auto") "specified" else "best"
+    cat(sprintf("Precision profile: Sadler; %s model = %s\n",
+                selection, x$model))
 
     # best-model equation (symbolic, from the registry) and estimates
     co  <- stats::coef(x$fit)
@@ -321,7 +356,15 @@ plot.sensitivity <- function(x, ...) {
   sd     <- sqrt(fd$var)
   x_grid <- seq(min(mu, na.rm = TRUE), max(mu, na.rm = TRUE), length.out = 200)
   var_at <- function(m) {
-    suppressWarnings(pred <- stats::predict(fit$fit, newdata = as.numeric(m)))
+    model_no <- if (is.null(x$precision_model) ||
+                    x$precision_model == "auto") {
+      NULL
+    } else {
+      as.integer(sub("V", "", x$precision_model, fixed = TRUE))
+    }
+    suppressWarnings(pred <- stats::predict(
+      fit$fit, model.no = model_no, newdata = as.numeric(m)
+    ))
     as.numeric(pred$Fitted)
   }
   sd_curve <- sqrt(var_at(x_grid))

@@ -12,6 +12,7 @@ lob_lod_loq(
   n_col = "y_n",
   blank = NULL,
   target_cv = 0.2,
+  precision_model = "auto",
   na.rm = TRUE,
   ...
 )
@@ -43,6 +44,11 @@ the LoB (and then LoD) are computed from the pooled blank rows.}
 \item{target_cv}{target coefficient of variation for the LoQ (default
 \code{0.20}, i.e. 20\%).}
 
+\item{precision_model}{precision-profile model. Use \code{"auto"} (default) to
+select the best of Sadler models 1--9 by AIC, or one of \code{"V01"} through
+\code{"V09"} to fit a specified model. Explicit selection is recommended when
+the analysis protocol requires identical model choice across platforms.}
+
 \item{na.rm}{remove rows with \code{NA} in any of the used columns?
 (default \code{TRUE}).}
 
@@ -61,8 +67,9 @@ constrained to be \verb{>= loD} when both are finite.}
 \item{cp_lob, cp_lod}{the EP17 small-sample corrections for the LoB and
 LoD multipliers.}
 \item{target_cv}{the requested CV target.}
-\item{fit}{the internal \code{fit_equation("sadler", ...)} result, or \code{NULL}.}
-\item{model}{best Sadler model name (by AIC), or \code{NA}.}
+\item{precision_model}{the requested precision-profile selection mode.}
+\item{fit}{the internal \code{fit_equation()} result, or \code{NULL}.}
+\item{model}{selected Sadler model name, or \code{NA}.}
 \item{notes}{character vector of any conditions encountered.}
 
 A warning is issued whenever a limit cannot be estimated (components set
@@ -85,9 +92,10 @@ concentration \code{X} where the precision profile meets the target CV,
 i.e. \code{sqrt(Var(X)) / X = target_cv}.
 }
 
-The precision profile is fit internally with
-\code{fit_equation("sadler", ...)} (all 10 Sadler variance models; the best
-model by AIC is used for prediction).
+By default, the precision profile is fit internally with
+\code{fit_equation("sadler", ...)} (Sadler variance models 1--9; the best
+model by AIC is used for prediction). Set \code{precision_model} to a specific
+model ID when a fixed, cross-platform reproducible profile is required.
 
 Note that the LoQ reported here reflects \strong{precision only}; bias is not
 included. If the precision-based LoQ is below the LoD, the LoQ is reported

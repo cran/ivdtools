@@ -554,13 +554,16 @@ fit_sadler <- function(eq_id, reg_row, data, x, y,
       )
       # validate fit for single model
       if (!is.null(fit) && length(vfp_models) == 1L) {
-        vfp_coef <- tryCatch(stats::coef(fit), error = function(e) NULL)
-        vfp_aic <- tryCatch(fit$AIC, error = function(e) NaN)
+        # Do not use coef.VFP() here: it first selects a model by AIC and
+        # therefore fails when an exact fit has an undefined (NaN) AIC.
+        # For a single explicitly requested model the fitted model and its
+        # coefficients are authoritative; AIC is irrelevant to selection.
+        vfp_coef <- tryCatch(fit$Models[[1L]]$coefficients,
+                             error = function(e) NULL)
         if (is.null(vfp_coef) || anyNA(vfp_coef) || any(!is.finite(vfp_coef)) ||
-            all(is.na(vfp_aic)) || all(!is.finite(vfp_aic))) {
+            length(fit$Models) != 1L) {
           stop("VFP model ", eq_id, " (model.no=", vfp_models,
-               ") fit failed: ",
-               if (all(is.na(vfp_aic))) "all AIC values are NaN" else "coefficients invalid",
+               ") fit failed: coefficients invalid",
                ". Try a different model or check the data quality.")
         }
       }
