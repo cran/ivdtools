@@ -10,6 +10,15 @@
   conf.level = 0.95,
   lambda = 1,
   weights = NULL,
+  variance_models = NULL,
+  profile_components = c(reference = "total", candidate = "total"),
+  ci_method = c("auto", "analytic", "jackknife", "rank", "bootstrap_percentile",
+    "bootstrap_standard"),
+  bootstrap_replicates = 5000L,
+  seed = NULL,
+  mdl = NULL,
+  weight_iterations = 4L,
+  epsilon = NULL,
   ...
 )
 }
@@ -20,15 +29,50 @@
 
 \item{conf.level}{Confidence level, default 0.95}
 
-\item{lambda}{Variance ratio for Deming regression (reference variance
-divided by candidate variance), default 1}
+\item{lambda}{Variance ratio for Deming regression (candidate/Y variance
+divided by reference/X variance), or \code{"replicates"} to estimate it from
+the summarized SD/n columns supplied to \code{\link[=mcr]{mcr()}}. Default 1.}
 
 \item{weights}{Weights specification, default NULL (unweighted).
 Character string for built-in modes: "equal", "1/y", "1/y^2", "1/x", "1/x^2",
-or a column name in data containing non-negative weights.
-For OLS: weights are passed to lm() when provided.
-For WLS / Weighted Deming: weights are required (error if NULL).
-For Deming / Passing-Bablok: weights are ignored (with a warning).}
+"constant_cv", "precision_profile", "residual", or a column name in data
+containing non-negative weights. Constant-CV means exactly \code{1/x^2} for
+WLS and Linnet's iterative fit for weighted Deming.
+The residual model follows EP09c Appendix H: fit absolute residuals on
+reference concentration and use the inverse squared fitted SD.
+For OLS, non-residual weights are passed to lm(). WLS requires a weight
+specification and is the only method supporting "residual". Weighted
+Deming requires non-residual weights. Deming does not support weights;
+Passing-Bablok ignores them with a warning.}
+
+\item{variance_models}{For precision-profile Deming, a two-element list
+identifying \code{reference} and \code{candidate} variance models. Each is either a
+\code{precision} object after \code{\link[=profile]{profile()}} or a function of concentration that
+returns positive finite variances.}
+
+\item{profile_components}{Precision-profile components for reference and
+candidate methods; both default to \code{"total"}.}
+
+\item{ci_method}{Regression-parameter interval method. \code{"auto"} uses
+analytic intervals for OLS/WLS, full-fit jackknife intervals for Deming
+methods, and the Appendix I rank interval for Passing-Bablok. Explicit
+Appendix K2 choices are \code{"bootstrap_percentile"} and
+\code{"bootstrap_standard"}.}
+
+\item{bootstrap_replicates}{Number of paired Bootstrap resamples; at least
+5000 when a Bootstrap interval is requested.}
+
+\item{seed}{Optional integer seed. The caller's random-number state is
+restored after a seeded analysis.}
+
+\item{mdl}{Optional medical decision levels for which bias Bootstrap draws
+are retained with the regression result.}
+
+\item{weight_iterations}{Number of residual-weight updates when
+\code{weights = "residual"}; default 4, as recommended by EP09c.}
+
+\item{epsilon}{Convergence tolerance for constant-CV or precision-profile
+Deming. NULL uses the underlying algorithm's default.}
 
 \item{...}{Additional arguments passed to lm (OLS/WLS only)}
 }
@@ -36,7 +80,8 @@ For Deming / Passing-Bablok: weights are ignored (with a warning).}
 Updated mcr object (invisible), results stored in $regression
 }
 \description{
-Perform regression analysis between the test method (X) and reference method (Y).
+Perform regression analysis with the reference/comparative method on the
+X-axis and the candidate/test method on the Y-axis.
 Supports five methods: Ordinary Least Squares (OLS), Weighted Least Squares (WLS),
 Deming regression, Weighted Deming regression, and Passing-Bablok regression.
 }
@@ -44,5 +89,4 @@ Deming regression, Weighted Deming regression, and Passing-Bablok regression.
   obj <- mcr(ivd_mcr_example, "sid", "test", "ref")
   regression(obj, method = "ols")
   regression(obj, method = "deming")
-  regression(obj, method = "pb")
 }

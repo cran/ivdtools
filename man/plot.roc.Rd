@@ -2,36 +2,45 @@
 % Please edit documentation in R/012-roc.R
 \name{plot.roc}
 \alias{plot.roc}
-\title{Plot (S3 method) -- ROC Curve}
+\title{Plot ROC or cutoff-dependent diagnostic metrics}
 \usage{
-\method{plot}{roc}(x, cols = NULL, mlr = NULL, cutpoint = NULL, ...)
+\method{plot}{roc}(x, curves = NULL, cutpoint = NULL, type = c("roc", "cutoff"), ...)
 }
 \arguments{
 \item{x}{roc object}
 
-\item{cols}{evaluation column names to plot; \code{NULL} (default) plots all,
-\code{c()} (empty) plots none.}
-
-\item{mlr}{MLR model name(s) to overlay; \code{NULL} (default) plots none,
-\code{"all"} plots all stored MLR models.}
+\item{curves}{ROC curve names to plot. Names can refer to original marker
+columns or stored MLR models. \code{NULL} (default) plots all
+original marker curves; \code{"all"} plots all original and
+MLR curves.}
 
 \item{cutpoint}{mark optimal cutoff points: \code{NULL} (default, none),
 \code{"Youden"}, \code{"Corner"}, or \code{"all"}.}
 
-\item{...}{additional arguments (reserved)}
+\item{type}{\code{"roc"} (default) draws the conventional ROC curve;
+\code{"cutoff"} draws sensitivity and specificity against
+finite cutoff values for exactly one evaluation column.}
+
+\item{...}{unused; supplying additional arguments is an error.}
 }
 \value{
 invisible ggplot object
 }
 \description{
-Draw ROC curves for evaluation columns and/or MLR model predictions.
-Optionally mark optimal cutoff points (requires \code{cutoff.roc()} first).
+Draw ROC curves for evaluation columns and/or MLR model predictions, or draw
+sensitivity and specificity as functions of the cutoff for one evaluation
+column. Optionally mark optimal cutoff points (requires \code{cutoff.roc()}
+first).
 }
 \examples{
   obj <- roc(ivd_roc_example, cols = c("x1", "x2"), reference = "ref")
   obj <- auc(obj)
   plot(obj)
-  plot(obj, cols = "x1")
+  plot(obj, curves = "x1")
+  # AUC calculation is not needed for the cutoff-dependent metric plot.
+  plot(roc(ivd_roc_example, cols = "x1", reference = "ref"),
+       curves = "x1", type = "cutoff")
   obj <- auc(obj); obj <- cutoff(obj); obj <- mlr(obj)
-  plot(obj, mlr = "all", cutpoint = "Youden")
+  plot(obj, curves = "all", cutpoint = "Youden")
+  plot(obj, curves = "x1", type = "cutoff", cutpoint = "Youden")
 }

@@ -7,9 +7,9 @@
 list_equation(category = NULL, engine = NULL)
 }
 \arguments{
-\item{category}{filter category: "Response", "Sadler", or NULL (all)}
+\item{category}{filter category: "Response", or NULL (all)}
 
-\item{engine}{filter engine: "lm", "nls", "vfp", or NULL (all)}
+\item{engine}{filter engine: "lm", "nls", or NULL (all)}
 }
 \value{
 invisible data.frame (matching rows), prints a formatted table to the console

@@ -41,11 +41,11 @@ test_that("method comparison location shifts alter only the intercept", {
   d <- data.frame(id = 1:20, reference = 1:20,
                   candidate = 3 + 1.2 * (1:20))
   base <- suppressWarnings(quietly_value(
-    regression(mcr(d, "id", "reference", "candidate"), "ols")
+    regression(mcr(d, "id", "candidate", "reference"), "ols")
   ))
   shifted <- transform(d, candidate = candidate + 10)
   moved <- suppressWarnings(quietly_value(
-    regression(mcr(shifted, "id", "reference", "candidate"), "ols")
+    regression(mcr(shifted, "id", "candidate", "reference"), "ols")
   ))
   expect_equal(moved$regression$slope, base$regression$slope, tolerance = 1e-12)
   expect_equal(moved$regression$intercept - base$regression$intercept,

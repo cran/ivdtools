@@ -2,54 +2,71 @@
 % Please edit documentation in R/011-reference-interval.R
 \name{reference_interval}
 \alias{reference_interval}
-\title{Reference Interval (RI) Analysis}
+\title{Reference interval analysis}
 \usage{
 reference_interval(
   data,
   col,
   interval = 0.95,
   ci = 0.95,
-  method = "percentile",
-  id = NULL
+  method = "nonparametric",
+  id = NULL,
+  bootstrap_replicates = 1999L,
+  seed = NULL
 )
 }
 \arguments{
 \item{data}{A data frame.}
 
-\item{col}{Column name (character) of the numeric variable.}
+\item{col}{A single character string naming the numeric result column.}
 
-\item{interval}{Reference interval coverage, default 0.95 (i.e. 2.5\%--97.5\%).}
+\item{interval}{Central reference interval coverage in \verb{(0, 1)}; the
+default is \code{0.95}.}
 
-\item{ci}{Confidence level for the reference limits, default 0.95.}
+\item{ci}{Confidence level for each reference-limit interval in \verb{(0, 1)};
+the default is \code{0.95}.}
 
-\item{method}{Calculation method(s):
-"percentile" (default), "parametric", "robust",
-or "all" for all three. Multiple methods can be passed as a vector.}
+\item{method}{One or more of \code{"nonparametric"} (default), \code{"biweight"},
+\code{"type6"}, \code{"parametric"}, or \code{"huber"}; \code{"all"} selects all five.}
 
-\item{id}{Optional column name for ID-based duplicate detection.}
+\item{id}{Optional single character string naming an ID column used only
+to report duplicate IDs.}
+
+\item{bootstrap_replicates}{Number of percentile-bootstrap resamples for
+\code{"biweight"} and \code{"huber"}. Must be an integer of at least 100.}
+
+\item{seed}{Optional integer seed for biweight and Huber bootstrap
+resampling.
+The caller's random-number state is preserved.}
 }
 \value{
-An object of S3 class "reference_interval" with fields:
-$call, $col, $id_name, $n_total, $n_miss, $n_complete,
-$n_duplicates, $dup_rows, $interval, $ci, $methods,
-$percentile, $parametric, $robust, $values
+An object of class \code{reference_interval}. Selected results are stored
+in correspondingly named elements: \code{nonparametric}, \code{biweight}, \code{type6},
+\code{parametric}, and \code{huber}. Data-quality counts and cleaned \code{values} are
+also retained.
 }
 \description{
-Features:
-\enumerate{
-\item Reference interval calculation (CLSI EP28-A3c)
-\item Three methods: percentile (non-parametric), parametric (normal), robust (Horn & Pesce)
-\item Data quality report: missing values, duplicate IDs
-\item Visualization: jitter strip plot + method reference intervals with CI
-}
+Calculates reference intervals using the CLSI EP28-A3c simple
+nonparametric or biweight procedures, a normal/log-normal parametric
+procedure, or the retained R type-6 and Huber procedures.
 }
 \details{
-Dependencies: base R + ggplot2
+\code{method = "nonparametric"} uses ranks \code{p * (n + 1)}, linear interpolation,
+and exact binomial order-statistic confidence intervals. \code{method = "biweight"} implements the EP28 Appendix B biweight location and scale
+calculation and percentile bootstrap confidence intervals. \code{method = "type6"} retains the previous R type-6 quantiles with normal-approximation
+rank intervals. \code{method = "huber"} retains the previous Huber M-estimator.
 }
 \examples{
-  df <- data.frame(val = rnorm(200, 100, 15))
-  reference_interval(df, "val")
-  reference_interval(df, "val", method = "all")
-  reference_interval(df, "val", method = c("percentile", "robust"))
+set.seed(17)
+d <- data.frame(id = seq_len(150), value = rnorm(150, 100, 15))
+reference_interval(d, "value", id = "id")
+reference_interval(d, "value", method = c("nonparametric", "parametric"))
+reference_interval(d, "value", method = "all",
+                   bootstrap_replicates = 199, seed = 28)
 
+}
+\references{
+Clinical and Laboratory Standards Institute. \emph{Defining, Establishing, and
+Verifying Reference Intervals in the Clinical Laboratory; Approved
+Guideline—Third Edition}. CLSI document EP28-A3c. Wayne, PA: CLSI; 2010.
 }

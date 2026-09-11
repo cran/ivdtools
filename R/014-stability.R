@@ -202,6 +202,11 @@ stability_bias <- function(data, condition, time, value, reference_condition = N
   out
 }
 
+#' Print stability-bias results
+#'
+#' @param x A \code{stability_bias} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly.
 #' @export
 print.stability_bias <- function(x, ...) {
   num <- function(x, digits = 4L) {
@@ -263,6 +268,18 @@ print.stability_bias <- function(x, ...) {
   invisible(x)
 }
 
+#' Plot stability bias across storage conditions
+#'
+#' @param x A \code{stability_bias} object.
+#' @param ... Reserved for the S3 generic.
+#' @return A \code{ggplot} object, invisibly; the plot is also drawn.
+#' @examples
+#' d <- data.frame(
+#'   condition = rep("2-8C", each = 8),
+#'   time = rep(c(0, 1, 3, 7), 2),
+#'   value = c(100, 99.8, 99.4, 98.9, 100.2, 99.9, 99.5, 98.8)
+#' )
+#' plot(stability_bias(d, "condition", "time", "value"))
 #' @export
 plot.stability_bias <- function(x, ...) {
   z <- x$summary
@@ -453,6 +470,11 @@ stability_regression <- function(data, time, value, condition = NULL,
   out
 }
 
+#' Print stability-regression results
+#'
+#' @param x A \code{stability_regression} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly.
 #' @export
 print.stability_regression <- function(x, ...) {
   num <- function(x, digits = 4L) {
@@ -498,6 +520,19 @@ print.stability_regression <- function(x, ...) {
   invisible(x)
 }
 
+#' Plot a stability regression
+#'
+#' @param x A \code{stability_regression} object.
+#' @param ... Reserved for the S3 generic.
+#' @return A \code{ggplot} object, invisibly; the plot is also drawn.
+#' @examples
+#' d <- data.frame(
+#'   condition = rep("2-8C", each = 8),
+#'   time = rep(c(0, 1, 3, 7), 2),
+#'   value = c(100, 99.8, 99.4, 98.9, 100.2, 99.9, 99.5, 98.8)
+#' )
+#' fit <- stability_regression(d, "time", "value", "condition")
+#' plot(fit)
 #' @export
 plot.stability_regression <- function(x, ...) {
   z <- x$nodes
@@ -598,6 +633,11 @@ stability_time <- function(object, limit = NULL, max_time = NULL) {
   out
 }
 
+#' Print stability limit-time predictions
+#'
+#' @param x A \code{stability_time} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly.
 #' @export
 print.stability_time <- function(x, ...) {
   num <- function(x, digits = 4L) {
@@ -615,6 +655,20 @@ print.stability_time <- function(x, ...) {
   invisible(x)
 }
 
+#' Plot stability limit-time predictions
+#'
+#' @param x A \code{stability_time} object.
+#' @param ... Reserved for the S3 generic.
+#' @return A \code{ggplot} object, invisibly; the plot is also drawn.
+#' @examples
+#' d <- data.frame(
+#'   condition = rep("2-8C", each = 8),
+#'   time = rep(c(0, 1, 3, 7), 2),
+#'   value = c(100, 99.8, 99.4, 98.9, 100.2, 99.9, 99.5, 98.8)
+#' )
+#' fit <- stability_regression(d, "time", "value", "condition")
+#' limit_time <- stability_time(fit, limit = 5)
+#' plot(limit_time)
 #' @export
 plot.stability_time <- function(x, ...) {
   # Reuse the regression plot and overlay limit-crossing markers
@@ -735,6 +789,11 @@ mkt <- function(data, temp_cols, time = NULL, temp_unit = "C", ea = 83.144) {
   out
 }
 
+#' Print mean kinetic temperature results
+#'
+#' @param x A \code{mkt} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly.
 #' @export
 print.mkt <- function(x, ...) {
   num <- function(x, digits = 4L) {
@@ -900,6 +959,11 @@ arrhenius <- function(data, temperature, time, value, target_temp,
   out
 }
 
+#' Print Arrhenius stability-analysis results
+#'
+#' @param x An \code{arrhenius} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly.
 #' @export
 print.arrhenius <- function(x, ...) {
   num <- function(x, digits = 4L) {
@@ -922,6 +986,21 @@ print.arrhenius <- function(x, ...) {
   invisible(x)
 }
 
+#' Plot Arrhenius stability analysis
+#'
+#' @param x An \code{arrhenius} object.
+#' @param ... Reserved for the S3 generic.
+#' @return A named list of \code{ggplot} objects, invisibly. The kinetic-fit
+#'   and Arrhenius-regression plots are also drawn.
+#' @examples
+#' d <- data.frame(
+#'   temperature = rep(c(25, 30, 37), each = 3),
+#'   time = rep(c(0, 1, 3), 3),
+#'   value = c(100, 98, 95, 100, 96, 90, 100, 94, 85)
+#' )
+#' fit <- arrhenius(d, "temperature", "time", "value",
+#'                  target_temp = 5, limit = 10)
+#' plot(fit)
 #' @export
 plot.arrhenius <- function(x, ...) {
   sel <- x$candidates[[x$selected_order]]
@@ -1065,6 +1144,11 @@ stability_plan <- function(allowable_drift, variability, replicates = 1L,
   out
 }
 
+#' Print a stability study time-point plan
+#'
+#' @param x A \code{stability_plan} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly.
 #' @export
 print.stability_plan <- function(x, ...) {
   num <- function(x, digits = 4L) {

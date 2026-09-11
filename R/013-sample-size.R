@@ -1,1127 +1,735 @@
-#' Sample size and power for Bland-Altman agreement assessment
+# Internal validation helpers -------------------------------------------------
+
+.ss_probability <- function(x, name) {
+  if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x <= 0 || x >= 1)
+    stop("'", name, "' must be a single finite value in (0, 1), got ",
+         deparse(x), call. = FALSE)
+  x
+}
+
+.ss_proportion <- function(x, name, endpoints = FALSE) {
+  valid <- is.numeric(x) && length(x) == 1L && is.finite(x)
+  if (endpoints) {
+    valid <- valid && x >= 0 && x <= 1
+    range_text <- "[0, 1]"
+  } else {
+    valid <- valid && x > 0 && x < 1
+    range_text <- "(0, 1)"
+  }
+  if (!valid)
+    stop("'", name, "' must be a single finite value in ", range_text,
+         ", got ", deparse(x), call. = FALSE)
+  x
+}
+
+.ss_positive <- function(x, name) {
+  if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x <= 0)
+    stop("'", name, "' must be a single finite positive value, got ",
+         deparse(x), call. = FALSE)
+  x
+}
+
+.ss_integer <- function(x, name, minimum) {
+  if (!is.numeric(x) || length(x) != 1L || !is.finite(x) ||
+      x < minimum || x != floor(x))
+    stop("'", name, "' must be a single integer >= ", minimum,
+         ", got ", deparse(x), call. = FALSE)
+  as.integer(x)
+}
+
+
+# Bland-Altman sample size ----------------------------------------------------
+
+.ss_bland_altman_power <- function(n, mu, sd, delta, conf.level, agree.level) {
+  z_gamma <- qnorm(1 - (1 - agree.level) / 2)
+  df <- n - 1
+  t_crit <- qt(1 - (1 - conf.level) / 2, df)
+  se <- sd * sqrt(1 / n + z_gamma^2 / (2 * (n - 1)))
+  lambda_1 <- (delta - mu - z_gamma * sd) / se
+  lambda_2 <- (delta + mu - z_gamma * sd) / se
+
+  value <- pt(t_crit, df, ncp = lambda_1, lower.tail = FALSE) +
+    pt(-t_crit, df, ncp = lambda_2, lower.tail = TRUE)
+  min(max(value, 0), 1)
+}
+
+#' Sample size for Bland-Altman agreement assessment
 #'
-#' Given the clinical limit \code{delta} and either \code{n} (sample size) or
-#' \code{power} (target power), calculates the other using the method of
-#' Lu et al. (2016).
+#' Calculates the minimum number of measurement pairs required to attain a
+#' target power using the noncentral-t approximation of Lu et al. (2016).
 #'
-#' @param n Sample size (an integer of at least 3). Provide to compute power,
-#'        or leave \code{NULL} to compute \code{n} from \code{power}.
-#' @param power Target power (in \code{(0, 1)}). Provide to compute
-#'        \code{n}, or leave \code{NULL} to compute power from \code{n}.
-#' @param mu Mean difference between the two measurement methods.
-#' @param sd Standard deviation of the differences. Must be greater than zero.
-#' @param delta Clinical agreement limit. Maximum acceptable difference. Must be \code{> 0}.
-#' @param conf.level Confidence level for the agreement limit confidence interval (default 0.95).
-#' @param agree.level Agreement level for the limits of agreement (default 0.95).
-#' @param n.min Minimum sample size when searching for \code{n} (only used when computing \code{n}). Default \code{3}.
-#' @param n.max Maximum sample size when searching for \code{n} (only used when computing \code{n}). Default \code{1e5}.
+#' @param power Target power in `(0, 1)`.
+#' @param mu Anticipated mean difference between the two measurement methods.
+#' @param sd Anticipated standard deviation of the differences.
+#' @param delta Positive symmetric clinical agreement limit.
+#' @param conf.level Confidence level for the confidence intervals around the
+#'   limits of agreement. Default 0.95.
+#' @param agree.level Central proportion defining the limits of agreement.
+#'   Default 0.95.
+#' @param method Calculation method. Currently only `"lu"` is available.
+#' @param n.min Minimum sample size considered. Default 3.
+#' @param n.max Maximum sample size considered. Default 100000.
 #'
-#' @return An object of class \code{sample_size_bland_altman}: a numeric power
-#'   value when \code{n} is supplied, or an integer sample size when
-#'   \code{power} is supplied. Analysis inputs are retained as attributes.
+#' @return An object of class `sample_size_bland_altman`. The required
+#'   sample size is available as `x$n`; the requested and attained powers
+#'   are available as `x$target_power` and `x$achieved_power`.
 #'
 #' @references
-#' Lu MJ, Zhong WH, Liu YX, Miao HZ, Li YC, Ji MH (2016)
+#' Lu MJ, Zhong WH, Liu YX, Miao HZ, Li YC, Ji MH (2016).
 #' Sample size for assessing agreement between two methods of measurement
 #' by Bland-Altman method. *International Journal of Biostatistics*, 12(2).
 #' \doi{10.1515/ijb-2015-0039}
 #'
 #' @examples
-#' # Mode 1: compute power given sample size
-#' sample_size_bland_altman(n = 203, mu = 0.2, sd = 1, delta = 2.5)
-#'
-#' # Mode 2: compute sample size given target power
-#' sample_size_bland_altman(power = 0.80, mu = 0.2, sd = 1, delta = 2.5)
+#' sample_size_bland_altman(
+#'   power = 0.80, mu = 0.2, sd = 1, delta = 2.5
+#' )
 #'
 #' @export
 sample_size_bland_altman <- function(
-    n = NULL,
-    power = NULL,
+    power = 0.80,
     mu,
     sd,
     delta,
     conf.level = 0.95,
     agree.level = 0.95,
+    method = "lu",
     n.min = 3L,
     n.max = 1e5) {
 
-  # Input validation
-  given_n <- !is.null(n)
-  given_p <- !is.null(power)
-  n_given <- sum(given_n, given_p)
-
-  if (n_given != 1L)
-    stop("Exactly one of {n, power} must be provided.")
+  power <- .ss_probability(power, "power")
+  .ss_positive(sd, "sd")
+  .ss_positive(delta, "delta")
+  .ss_probability(conf.level, "conf.level")
+  .ss_probability(agree.level, "agree.level")
+  n.min <- .ss_integer(n.min, "n.min", 3L)
+  n.max <- .ss_integer(n.max, "n.max", n.min)
 
   if (!is.numeric(mu) || length(mu) != 1L || !is.finite(mu))
-    stop("'mu' must be a single finite numeric value, got ", deparse(mu))
-  if (!is.numeric(sd) || length(sd) != 1L || !is.finite(sd) || sd <= 0)
-    stop("'sd' must be a single finite positive value, got ", deparse(sd))
-  if (!is.numeric(delta) || length(delta) != 1L || !is.finite(delta) || delta <= 0)
-    stop("'delta' must be a single finite positive value, got ", deparse(delta))
-  if (!is.numeric(conf.level) || length(conf.level) != 1L ||
-      !is.finite(conf.level) || conf.level <= 0 || conf.level >= 1)
-    stop("'conf.level' must be a single finite value in (0, 1), got ", conf.level)
-  if (!is.numeric(agree.level) || length(agree.level) != 1L ||
-      !is.finite(agree.level) || agree.level <= 0 || agree.level >= 1)
-    stop("'agree.level' must be a single finite value in (0, 1), got ", agree.level)
+    stop("'mu' must be a single finite numeric value, got ", deparse(mu),
+         call. = FALSE)
+  if (!identical(method, "lu"))
+    stop("'method' must be \"lu\".", call. = FALSE)
 
-  if (given_n) {
-    mode <- "solve_p"
-    if (!is.numeric(n) || length(n) != 1L || !is.finite(n) ||
-        n < 3L || n != floor(n))
-      stop("'n' must be a single integer >= 3, got ", n)
-  } else {
-    mode <- "solve_n"
-    if (!is.numeric(power) || length(power) != 1L || !is.finite(power) ||
-        power <= 0 || power >= 1)
-      stop("'power' must be a single finite value in (0, 1), got ", power)
-    if (!is.numeric(n.min) || length(n.min) != 1L || !is.finite(n.min) ||
-        n.min < 3L || n.min != floor(n.min))
-      stop("'n.min' must be a single integer >= 3, got ", n.min)
-    if (!is.numeric(n.max) || length(n.max) != 1L || !is.finite(n.max) ||
-        n.max < n.min || n.max != floor(n.max))
-      stop("'n.max' must be a single integer > n.min, got ", n.max)
+  z_gamma <- qnorm(1 - (1 - agree.level) / 2)
+  population_margin <- delta - abs(mu) - z_gamma * sd
+  if (population_margin <= 0) {
+    stop(sprintf(
+      paste0("Agreement cannot be demonstrated under the assumed parameters: ",
+             "delta (%.6g) must be greater than abs(mu) + z * sd (%.6g)."),
+      delta, abs(mu) + z_gamma * sd), call. = FALSE)
   }
 
-  # Power calculator (given n)
-  power_at <- function(n_val) {
-    z_gamma <- qnorm(1 - (1 - agree.level) / 2)
-    df      <- n_val - 1
-    t_crit  <- qt(1 - (1 - conf.level) / 2, df)
-    SE      <- sd * sqrt(1 / n_val + z_gamma^2 / (2 * (n_val - 1)))
-    tau1    <- (delta - mu - z_gamma * sd) / SE
-    tau2    <- (delta + mu - z_gamma * sd) / SE
-    pwr     <- pt(t_crit, df, ncp = tau1, lower.tail = FALSE) +
-               pt(-t_crit, df, ncp = tau2, lower.tail = TRUE)
-    min(max(pwr, 0), 1)
+  power_at <- function(n) {
+    .ss_bland_altman_power(n, mu, sd, delta, conf.level, agree.level)
   }
 
-  # Build result object
-  make_result <- function(n_val, pwr, note = NULL, typ) {
-    if (typ == "solve_p") {
-      res <- structure(pwr, class = "sample_size_bland_altman",
-        n           = n_val,
-        mu          = mu,
-        sd          = sd,
-        delta       = delta,
-        conf.level  = conf.level,
-        agree.level = agree.level,
-        type        = typ)
-    } else {
-      res <- structure(as.integer(n_val), class = "sample_size_bland_altman",
-        power       = pwr,
-        mu          = mu,
-        sd          = sd,
-        delta       = delta,
-        conf.level  = conf.level,
-        agree.level = agree.level,
-        type        = typ)
-    }
-    if (!is.null(note)) attr(res, "note") <- note
-    res
+  if (power_at(n.max) < power) {
+    stop(sprintf(
+      "Target power %.4f is not reached at n.max = %d.", power, n.max),
+      call. = FALSE)
   }
 
-  # Return result (relies on S3 auto-printing)
-  if (mode == "solve_p")
-    return(make_result(n, power_at(n), typ = "solve_p"))
-
-  # Mode B: compute sample size (given power)
-  # Check lower bound
-  p_min <- power_at(n.min)
-  if (p_min >= power) {
-    return(make_result(n.min, p_min, typ = "solve_n"))
-  }
-
-  # Check upper bound (n.max is a hard limit)
-  p_hi <- power_at(n.max)
-  note <- NULL
-  if (p_hi < power) {
-    note <- sprintf(paste(
-      "Cannot reach target power = %.2f at n.max = %d.",
-      "Try a larger n.max or a wider clinical limit."
-    ), power, n.max)
-    warning(note)
-    return(make_result(n.max, p_hi, note = note, typ = "solve_n"))
-  }
-
-  # Binary search
   lo <- n.min
-  hi <- n.max
-  while (hi - lo > 1L) {
-    mid   <- (lo + hi) %/% 2L
-    p_mid <- power_at(mid)
-    if (p_mid >= power) hi <- mid else lo <- mid
+  if (power_at(lo) < power) {
+    hi <- n.max
+    while (hi - lo > 1L) {
+      mid <- (lo + hi) %/% 2L
+      if (power_at(mid) >= power) hi <- mid else lo <- mid
+    }
+    n_result <- hi
+  } else {
+    n_result <- lo
   }
 
-  make_result(hi, power_at(hi), typ = "solve_n")
+  structure(list(
+    n = as.integer(n_result),
+    target_power = power,
+    achieved_power = power_at(n_result),
+    mu = mu,
+    sd = sd,
+    delta = delta,
+    conf.level = conf.level,
+    agree.level = agree.level,
+    method = method,
+    population_margin = population_margin
+  ), class = "sample_size_bland_altman")
 }
 
-# S3 print method
-
+#' Print Bland-Altman sample-size results
+#'
+#' @param x A `sample_size_bland_altman` result.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged `x`, invisibly.
 #' @export
 print.sample_size_bland_altman <- function(x, ...) {
-  type_label <- switch(attr(x, "type"),
-    solve_n = "Compute n from power",
-    solve_p = "Compute power from n",
-    "Bland-Altman agreement"
-  )
-
-  typ <- attr(x, "type")
-  if (typ == "solve_n") {
-    n_val <- as.integer(x)
-    pwr   <- attr(x, "power")
-  } else {
-    n_val <- attr(x, "n")
-    pwr   <- as.numeric(x)
-  }
-
   cat("Sample size for Bland-Altman agreement assessment\n")
-  cat(sprintf("  Mode             : %s\n",   type_label))
-  cat(sprintf("  Mean difference  : %.4f\n", attr(x, "mu")))
-  cat(sprintf("  SD of differences: %.4f\n", attr(x, "sd")))
-  cat(sprintf("  Clinical limit   : %.4f\n", attr(x, "delta")))
-  cat(sprintf("  Confidence level : %.4f\n", attr(x, "conf.level")))
-  cat(sprintf("  Agreement level  : %.4f\n", attr(x, "agree.level")))
-  cat(sprintf("  Sample size (n)  : %d\n",   n_val))
-  cat(sprintf("  Power            : %.6f\n", pwr))
-  note <- attr(x, "note")
-  if (!is.null(note))
-    cat(sprintf("  Note: %s\n", note))
+  cat("  Method            : Lu et al. (2016), noncentral-t approximation\n")
+  cat(sprintf("  Mean difference   : %.4f\n", x$mu))
+  cat(sprintf("  SD of differences : %.4f\n", x$sd))
+  cat(sprintf("  Clinical limit    : %.4f\n", x$delta))
+  cat(sprintf("  Confidence level  : %.4f\n", x$conf.level))
+  cat(sprintf("  Agreement level   : %.4f\n", x$agree.level))
+  cat(sprintf("  Sample size (n)   : %d\n", x$n))
+  cat(sprintf("  Target power      : %.6f\n", x$target_power))
+  cat(sprintf("  Achieved power    : %.6f\n", x$achieved_power))
   invisible(x)
 }
 
-#' Sample size or half-width for a single proportion confidence interval
+
+# Proportion confidence-interval sample size --------------------------------
+
+.ss_proportion_ci_bounds <- function(x, n, conf.level, interval, method) {
+  alpha <- 1 - conf.level
+  tail_alpha <- if (interval == "two.sided") alpha / 2 else alpha
+  z <- qnorm(1 - tail_alpha)
+  p_hat <- x / n
+
+  bounds <- switch(method,
+    wald = {
+      se <- sqrt(p_hat * (1 - p_hat) / n)
+      list(lower = p_hat - z * se, upper = p_hat + z * se)
+    },
+    `wald-cc` = {
+      se <- sqrt(p_hat * (1 - p_hat) / n)
+      list(lower = p_hat - z * se - 1 / (2 * n),
+           upper = p_hat + z * se + 1 / (2 * n))
+    },
+    wilson = {
+      denominator <- 1 + z^2 / n
+      center <- (p_hat + z^2 / (2 * n)) / denominator
+      radius <- z / denominator *
+        sqrt(p_hat * (1 - p_hat) / n + z^2 / (4 * n^2))
+      list(lower = center - radius, upper = center + radius)
+    },
+    `wilson-cc` = {
+      # Newcombe's continuity-corrected score interval.  The correction is
+      # inside the score inversion; adding 1/(2n) to an uncorrected Wilson
+      # interval is not algebraically equivalent.
+      denominator <- 2 * (n + z^2)
+      lower_radicand <- z^2 - (2 + 1 / n) +
+        4 * p_hat * (n * (1 - p_hat) + 1)
+      upper_radicand <- z^2 + (2 - 1 / n) +
+        4 * p_hat * (n * (1 - p_hat) - 1)
+      lower <- (2 * n * p_hat + z^2 - 1 -
+        z * sqrt(pmax(lower_radicand, 0))) / denominator
+      upper <- (2 * n * p_hat + z^2 + 1 +
+        z * sqrt(pmax(upper_radicand, 0))) / denominator
+      lower[lower_radicand < 0] <- 0
+      upper[upper_radicand < 0] <- 1
+      list(lower = lower, upper = upper)
+    },
+    `agresti-coull` = {
+      n_tilde <- n + z^2
+      p_tilde <- (x + z^2 / 2) / n_tilde
+      radius <- z * sqrt(p_tilde * (1 - p_tilde) / n_tilde)
+      list(lower = p_tilde - radius, upper = p_tilde + radius)
+    },
+    jeffreys = {
+      lower <- qbeta(tail_alpha, x + 0.5, n - x + 0.5)
+      upper <- qbeta(1 - tail_alpha, x + 0.5, n - x + 0.5)
+      lower[x == 0] <- 0
+      upper[x == n] <- 1
+      list(lower = lower, upper = upper)
+    },
+    `clopper-pearson` = {
+      lower <- numeric(length(x))
+      upper <- numeric(length(x))
+      lower[x == 0] <- 0
+      lower[x > 0] <- qbeta(
+        tail_alpha, x[x > 0], n - x[x > 0] + 1
+      )
+      upper[x == n] <- 1
+      upper[x < n] <- qbeta(
+        1 - tail_alpha, x[x < n] + 1, n - x[x < n]
+      )
+      list(lower = lower, upper = upper)
+    }
+  )
+
+  bounds$lower <- pmax(0, bounds$lower)
+  bounds$upper <- pmin(1, bounds$upper)
+  if (interval == "lower") bounds$upper <- rep(1, length(x))
+  if (interval == "upper") bounds$lower <- rep(0, length(x))
+  bounds
+}
+
+.ss_proportion_ci_precision <- function(n, p, conf.level, interval, method) {
+  # Sample-size planning evaluates the interval at the anticipated proportion.
+  # Keeping n * p continuous avoids degenerate p-hat = 0/1 widths caused by
+  # rounding at small n. Exact coverage is evaluated separately over integer x.
+  x <- n * p
+  p_hat <- p
+  bounds <- .ss_proportion_ci_bounds(x, n, conf.level, interval, method)
+
+  value <- switch(interval,
+    two.sided = (bounds$upper - bounds$lower) / 2,
+    lower = p_hat - bounds$lower,
+    upper = bounds$upper - p_hat
+  )
+  list(value = value, x = x, p_hat = p_hat,
+       lower = bounds$lower, upper = bounds$upper)
+}
+
+.ss_proportion_ci_coverage <- function(n, p, conf.level, interval, method) {
+  x <- 0:n
+  bounds <- .ss_proportion_ci_bounds(x, n, conf.level, interval, method)
+  covered <- bounds$lower <= p & p <= bounds$upper
+  sum(dbinom(x[covered], n, p))
+}
+
+#' Sample size for a single-proportion confidence interval
 #'
-#' Given a target proportion \code{p} and either \code{d} (half-width) or
-#' \code{n} (sample size), compute the unknown quantity using one of seven
-#' confidence interval methods.
+#' Calculates the minimum sample size whose two-sided confidence interval has
+#' total width no greater than twice `half_width`, or whose one-sided limit is
+#' no farther than `half_width` from the anticipated sample proportion.
 #'
-#' @param p Expected proportion. Must lie in (0, 1). **Required** -- no default.
-#' @param d Desired half-width (margin of error). Provide this to compute
-#'        \code{n}, or leave \code{NULL} to compute \code{d} from \code{n}.
-#' @param n Sample size (integer). Provide this to compute \code{d},
-#'        or leave \code{NULL} to compute \code{n} from \code{d}.
+#' @param p Anticipated proportion in `[0, 1]`. Boundary values are useful for
+#'   one-sided exact intervals.
+#' @param half_width For a two-sided interval, one half of the total interval
+#'   width. For a one-sided interval, the maximum distance from the anticipated
+#'   proportion to the confidence limit.
 #' @param conf.level Confidence level. Default 0.95.
-#' @param method Confidence interval method. One of:
-#'   \code{"wald"}, \code{"wald-cc"}, \code{"wilson"}, \code{"wilson-cc"},
-#'   \code{"agresti-coull"}, \code{"jeffreys"}, \code{"clopper-pearson"}.
-#' @param n.max Maximum sample size to search (only used when solving for
-#'        \code{n}). Default 1e6.
-#' @param tol Convergence tolerance. Default 1e-6.
-#' @return An object of class \code{sample_size_proportion_ci}.
-#'   \itemize{
-#'     \item If \code{d} is given: returns an integer sample size \code{n}
-#'           with metadata stored in attributes (\code{method}, \code{p},
-#'           \code{d}, \code{conf.level}, \code{type}).
-#'     \item If \code{n} is given: returns a numeric half-width \code{d}
-#'           with metadata stored in attributes (\code{method}, \code{p},
-#'           \code{n}, \code{conf.level}, \code{type}).
-#'   }
-#'   Use \code{\link{print}} to see full context.
+#' @param interval One of `"two.sided"`, `"lower"`, or `"upper"`.
+#' @param method Confidence interval method. One of `"wald"`,
+#'   `"wald-cc"`, `"wilson"`, `"wilson-cc"`, `"agresti-coull"`,
+#'   `"jeffreys"`, or `"clopper-pearson"`.
+#' @param n.max Maximum sample size considered. Default 1000000.
+#'
+#' @return An object of class `sample_size_proportion_ci`. The required
+#'   sample size is available as `x$n`. The returned object also contains
+#'   the achieved half-width and the exact binomial coverage at the assumed
+#'   value of `p`.
 #'
 #' @examples
-#' # Mode 1: compute n (given p and d)
-#' sample_size_proportion_ci(p = 0.3, d = 0.05)
-#'
-#' # Mode 2: compute d (given p and n)
-#' sample_size_proportion_ci(p = 0.3, n = 320, conf.level = 0.99)
+#' sample_size_proportion_ci(p = 0.3, half_width = 0.05)
+#' sample_size_proportion_ci(
+#'   p = 0.3, half_width = 0.03, method = "clopper-pearson"
+#' )
 #'
 #' @export
 sample_size_proportion_ci <- function(
     p,
-    n = NULL,
-    d = NULL,
+    half_width,
     conf.level = 0.95,
+    interval = c("two.sided", "lower", "upper"),
     method = c("wilson", "wald", "wald-cc", "agresti-coull",
                "jeffreys", "wilson-cc", "clopper-pearson"),
-    n.max = 1e6,
-    tol = 1e-6) {
+    n.max = 1e6) {
 
+  interval <- match.arg(interval)
   method <- match.arg(method)
+  .ss_proportion(p, "p", endpoints = TRUE)
+  .ss_probability(conf.level, "conf.level")
+  .ss_positive(half_width, "half_width")
+  if (half_width > 1)
+    stop("'half_width' must not exceed 1.", call. = FALSE)
+  n.max <- .ss_integer(n.max, "n.max", 2L)
 
-  # Input validation
-  if (missing(p))
-    stop("'p' must be provided (no default).")
-  if (!is.numeric(p) || length(p) != 1L || !is.finite(p) || p <= 0 || p >= 1)
-    stop("'p' must be a single finite value in (0, 1).")
-  if (!is.numeric(conf.level) || length(conf.level) != 1L ||
-      !is.finite(conf.level) || conf.level <= 0 || conf.level >= 1)
-    stop("'conf.level' must be a single finite value in (0, 1), got ", conf.level)
-  if (!is.numeric(n.max) || length(n.max) != 1L ||
-      !is.finite(n.max) || n.max < 2L || n.max != floor(n.max))
-    stop("'n.max' must be a single integer >= 2, got ", n.max)
-
-  given_n <- !is.null(n)
-  given_d <- !is.null(d)
-  n_given <- sum(given_n, given_d)
-
-  if (n_given != 1L)
-    stop("Exactly one of {n, d} must be provided (along with p).")
-
-  if (given_n) {
-    mode <- "solve_d"
-    if (!is.numeric(n) || length(n) != 1L || !is.finite(n) ||
-        n < 2L || n != floor(n))
-      stop("'n' must be a single integer >= 2, got ", n)
-  } else {
-    mode <- "solve_n"
-    if (!is.numeric(d) || length(d) != 1L || !is.finite(d) || d <= 0 || d > 0.5)
-      stop("'d' must be a single finite value in (0, 0.5], got ", d)
-  }
-
-  # Generic half-width calculator — works for any conf.level
-  hw_at <- function(n_val, cl_val) {
-    a <- 1 - cl_val
-    z <- qnorm(1 - a / 2)
-
-    switch(method,
-      wald = {
-        z * sqrt(p * (1 - p) / n_val)
-      },
-      `wald-cc` = {
-        z * sqrt(p * (1 - p) / n_val) + 1 / (2 * n_val)
-      },
-      wilson = {
-        denom <- 1 + z^2 / n_val
-        (z / denom) * sqrt(p * (1 - p) / n_val + z^2 / (4 * n_val^2))
-      },
-      `wilson-cc` = {
-        denom <- 1 + z^2 / n_val
-        (z / denom) * sqrt(p * (1 - p) / n_val + z^2 / (4 * n_val^2)) +
-          1 / (2 * n_val)
-      },
-      `agresti-coull` = {
-        x_val   <- round(n_val * p)
-        n_tilde <- n_val + z^2
-        p_tilde <- (x_val + z^2 / 2) / n_tilde
-        z * sqrt(p_tilde * (1 - p_tilde) / n_tilde)
-      },
-      jeffreys = {
-        x_val <- round(n_val * p)
-        if (x_val == 0L) {
-          upper <- qbeta(1 - a / 2, 0.5, n_val + 0.5)
-          return(upper - p)
-        }
-        if (x_val == n_val) {
-          lower <- qbeta(a / 2, n_val + 0.5, 0.5)
-          return(p - lower)
-        }
-        lower <- qbeta(a / 2,     x_val + 0.5, n_val - x_val + 0.5)
-        upper <- qbeta(1 - a / 2, x_val + 0.5, n_val - x_val + 0.5)
-        max(p - lower, upper - p)
-      },
-      `clopper-pearson` = {
-        x_val <- round(n_val * p)
-        if (x_val == 0L) {
-          upper <- qbeta(1 - a / 2, 1, n_val)
-          return(upper - p)
-        }
-        if (x_val == n_val) {
-          lower <- qbeta(a / 2, n_val, 1)
-          return(p - lower)
-        }
-        lower <- qbeta(a / 2,     x_val,     n_val - x_val + 1)
-        upper <- qbeta(1 - a / 2, x_val + 1, n_val - x_val)
-        max(p - lower, upper - p)
-      }
+  n_result <- NULL
+  precision <- NULL
+  for (n in seq.int(2L, n.max)) {
+    candidate <- .ss_proportion_ci_precision(
+      n, p, conf.level, interval, method
     )
-  }
-
-  # Build result
-  make_result <- function(n_val, d_val, note = NULL, typ) {
-    if (typ == "solve_n") {
-      structure(as.integer(n_val), class = "sample_size_proportion_ci",
-        method     = method,
-        p          = p,
-        d          = d_val,
-        conf.level = conf.level,
-        type       = typ,
-        note       = note)
-    } else {
-      structure(d_val, class = "sample_size_proportion_ci",
-        n          = n_val,
-        method     = method,
-        p          = p,
-        conf.level = conf.level,
-        type       = typ,
-        note       = note)
+    if (candidate$value <= half_width) {
+      n_result <- n
+      precision <- candidate
+      break
     }
   }
-
-  # Dispatch
-  # Mode A: solve for n (given p and d)
-  if (mode == "solve_n") {
-
-    # Wald: closed-form solution
-    if (method == "wald") {
-      alpha <- 1 - conf.level
-      z_val <- qnorm(1 - alpha / 2)
-      n_val <- max(2L, ceiling(z_val^2 * p * (1 - p) / d^2))
-
-      return(make_result(n_val, d, typ = "solve_n"))
-    }
-
-    # Other methods: exponential search + binary search
-    if (hw_at(n.max, conf.level) > d + tol) {
-      note <- sprintf(
-        "Method '%s' cannot reach half-width d = %.4f at n.max = %d (p = %.4f)",
-        method, d, n.max, p
-      )
-      warning(note)
-      return(make_result(n.max, d, note = note, typ = "solve_n"))
-    }
-    if (hw_at(2.0, conf.level) <= d + tol) {
-      return(make_result(2L, d, typ = "solve_n"))
-    }
-
-    # Exponential search
-    n_cur <- 2L
-    while (hw_at(as.numeric(n_cur), conf.level) > d + tol && n_cur < n.max)
-      n_cur <- min(n_cur * 2L, n.max)
-
-    hi <- n_cur
-    lo <- max(2L, n_cur %/% 2L)
-
-    while (lo < hi) {
-      mid    <- lo + (hi - lo) %/% 2L
-      hw_mid <- hw_at(as.numeric(mid), conf.level)
-      if (hw_mid <= d + tol) hi <- mid else lo <- mid + 1L
-    }
-
-    # Backtrack: for agresti-coull / jeffreys / clopper-pearson,
-    # round(n * p) makes the half-width non-monotonic, so the binary
-    # search minimum may not be the global minimum.
-    # Scan lo-1 … max(2, lo - L), where L is a sufficiently large range.
-    # The period of round(n*p) jumps is roughly 1/min(p, 1-p); use
-    # 3× that period or lo/2, whichever is larger.
-    lo_best <- lo
-    period_est <- max(3L, as.integer(1 / min(p, 1 - p, 0.5)) * 3L)
-    n_scan_end <- max(2L, lo - max(period_est, lo %/% 2L, 200L))
-    for (n_try in (lo - 1L):n_scan_end) {
-      if (hw_at(as.numeric(n_try), conf.level) <= d + tol) {
-        lo_best <- n_try
-      }
-    }
-
-    return(make_result(lo_best, d, typ = "solve_n"))
+  if (is.null(n_result)) {
+    stop(sprintf(
+      "Target half-width %.6g is not reached at n.max = %d.",
+      half_width, n.max), call. = FALSE)
   }
 
-  # Mode B: solve for d (given p and n)
-  # mode == "solve_d"
-  hw_val <- hw_at(as.numeric(n), conf.level)
-
-  make_result(n, hw_val, typ = "solve_d")
-}
-
-# S3 print method
-
-#' @export
-print.sample_size_proportion_ci <- function(x, ...) {
-  type_label <- switch(attr(x, "type"),
-    solve_n = "Compute n from p and d",
-    solve_d = "Compute d from p and n",
-    "Single proportion confidence interval"
+  actual_coverage <- .ss_proportion_ci_coverage(
+    n_result, p, conf.level, interval, method
   )
 
-  typ <- attr(x, "type")
-  if (typ == "solve_n") {
-    n_show <- as.integer(x)
-    d_show <- attr(x, "d")
-  } else {
-    n_show <- attr(x, "n")
-    d_show <- as.numeric(x)
-  }
+  structure(list(
+    n = as.integer(n_result),
+    p = p,
+    anticipated_successes = precision$x,
+    anticipated_p_hat = precision$p_hat,
+    interval = interval,
+    method = method,
+    conf.level = conf.level,
+    target_half_width = half_width,
+    achieved_half_width = precision$value,
+    target_width = if (interval == "two.sided") 2 * half_width else NA_real_,
+    achieved_width = if (interval == "two.sided")
+      precision$upper - precision$lower else NA_real_,
+    lower = precision$lower,
+    upper = precision$upper,
+    actual_coverage = actual_coverage,
+    actual_alpha = 1 - actual_coverage
+  ), class = "sample_size_proportion_ci")
+}
 
-  cat("Single proportion confidence interval\n")
-  cat(sprintf("  Mode             : %s\n", type_label))
-  cat(sprintf("  Method           : %s\n", attr(x, "method")))
-  cat(sprintf("  Target proportion: %.4f\n", attr(x, "p")))
-  cat(sprintf("  Confidence level : %.4f\n", attr(x, "conf.level")))
-  cat(sprintf("  Sample size (n)  : %d\n", n_show))
-  cat(sprintf("  Half-width (d)   : %.6f\n", d_show))
-  note <- attr(x, "note")
-  if (!is.null(note))
-    cat(sprintf("  Note: %s\n", note))
+#' Print single-proportion confidence-interval sample-size results
+#'
+#' @param x A `sample_size_proportion_ci` result.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged `x`, invisibly.
+#' @export
+print.sample_size_proportion_ci <- function(x, ...) {
+  cat("Sample size for a single-proportion confidence interval\n")
+  cat(sprintf("  Method                : %s\n", x$method))
+  cat(sprintf("  Interval              : %s\n", x$interval))
+  cat(sprintf("  Anticipated proportion: %.4f\n", x$p))
+  cat(sprintf("  Confidence level      : %.4f\n", x$conf.level))
+  cat(sprintf("  Sample size (n)       : %d\n", x$n))
+  cat(sprintf("  Target half-width     : %.6f\n", x$target_half_width))
+  cat(sprintf("  Achieved half-width   : %.6f\n", x$achieved_half_width))
+  if (x$interval == "two.sided") {
+    cat(sprintf("  Target total width    : %.6f\n", x$target_width))
+    cat(sprintf("  Achieved total width  : %.6f\n", x$achieved_width))
+  }
+  cat(sprintf("  Planning interval     : [%.6f, %.6f]\n", x$lower, x$upper))
+  cat(sprintf("  Actual coverage       : %.6f\n", x$actual_coverage))
+  cat(sprintf("  Actual alpha          : %.6f\n", x$actual_alpha))
   invisible(x)
 }
 
-#' Single-arm target value test -- sample size / significance level / power
+
+# Single-proportion target-value test ----------------------------------------
+
+.ss_test_lower_bound <- function(k, n, alpha, test) {
+  p_hat <- k / n
+  z <- qnorm(1 - alpha)
+  switch(test,
+    wald = p_hat - z * sqrt(p_hat * (1 - p_hat) / n),
+    `wald-cc` = p_hat - z * sqrt(p_hat * (1 - p_hat) / n) - 1 / (2 * n),
+    score = {
+      denominator <- 1 + z^2 / n
+      (p_hat + z^2 / (2 * n) -
+         z * sqrt(p_hat * (1 - p_hat) / n + z^2 / (4 * n^2))) /
+        denominator
+    },
+    `score-cc` = .ss_proportion_ci_bounds(
+      k, n, 1 - alpha, "lower", "wilson-cc"
+    )$lower,
+    `agresti-coull` = {
+      n_tilde <- n + z^2
+      p_tilde <- (k + z^2 / 2) / n_tilde
+      p_tilde - z * sqrt(p_tilde * (1 - p_tilde) / n_tilde)
+    },
+    jeffreys = if (k == 0L) 0 else qbeta(alpha, k + 0.5, n - k + 0.5),
+    exact = if (k == 0L) 0 else qbeta(alpha, k, n - k + 1)
+  )
+}
+
+.ss_test_upper_bound <- function(k, n, alpha, test) {
+  p_hat <- k / n
+  z <- qnorm(1 - alpha)
+  switch(test,
+    wald = p_hat + z * sqrt(p_hat * (1 - p_hat) / n),
+    `wald-cc` = p_hat + z * sqrt(p_hat * (1 - p_hat) / n) + 1 / (2 * n),
+    score = {
+      denominator <- 1 + z^2 / n
+      (p_hat + z^2 / (2 * n) +
+         z * sqrt(p_hat * (1 - p_hat) / n + z^2 / (4 * n^2))) /
+        denominator
+    },
+    `score-cc` = .ss_proportion_ci_bounds(
+      k, n, 1 - alpha, "upper", "wilson-cc"
+    )$upper,
+    `agresti-coull` = {
+      n_tilde <- n + z^2
+      p_tilde <- (k + z^2 / 2) / n_tilde
+      p_tilde + z * sqrt(p_tilde * (1 - p_tilde) / n_tilde)
+    },
+    jeffreys = if (k == n) 1 else qbeta(1 - alpha, k + 0.5, n - k + 0.5),
+    exact = if (k == n) 1 else qbeta(1 - alpha, k + 1, n - k)
+  )
+}
+
+.ss_test_critical <- function(n, p0, alpha, alternative, test) {
+  find_upper <- function(tail_alpha) {
+    if (.ss_test_lower_bound(n, n, tail_alpha, test) <= p0)
+      return(n + 1L)
+    lo <- 0L
+    hi <- n
+    while (lo < hi) {
+      mid <- (lo + hi) %/% 2L
+      if (.ss_test_lower_bound(mid, n, tail_alpha, test) > p0)
+        hi <- mid
+      else
+        lo <- mid + 1L
+    }
+    lo
+  }
+
+  find_lower <- function(tail_alpha) {
+    if (.ss_test_upper_bound(0L, n, tail_alpha, test) >= p0)
+      return(-1L)
+    lo <- 0L
+    hi <- n
+    while (lo < hi) {
+      mid <- (lo + hi + 1L) %/% 2L
+      if (.ss_test_upper_bound(mid, n, tail_alpha, test) < p0)
+        lo <- mid
+      else
+        hi <- mid - 1L
+    }
+    lo
+  }
+
+  switch(alternative,
+    greater = c(lower = NA_integer_, upper = find_upper(alpha)),
+    less = c(lower = find_lower(alpha), upper = NA_integer_),
+    two.sided = c(lower = find_lower(alpha / 2),
+                  upper = find_upper(alpha / 2))
+  )
+}
+
+.ss_proportion_oc <- function(n, p0, p1, alpha, alternative, test) {
+  critical <- .ss_test_critical(n, p0, alpha, alternative, test)
+
+  probabilities <- function(p) {
+    lower <- if (!is.na(critical[["lower"]]) && critical[["lower"]] >= 0L)
+      pbinom(critical[["lower"]], n, p) else 0
+    upper <- if (!is.na(critical[["upper"]]) && critical[["upper"]] <= n)
+      pbinom(critical[["upper"]] - 1L, n, p, lower.tail = FALSE) else 0
+    min(lower + upper, 1)
+  }
+
+  list(
+    critical = critical,
+    actual_alpha = probabilities(p0),
+    actual_power = probabilities(p1)
+  )
+}
+
+.ss_proportion_normal_power <- function(
+    n, p0, p1, alpha, alternative, test) {
+  normal_tests <- c("exact", "score", "score-cc", "wald", "wald-cc")
+  if (!test %in% normal_tests)
+    stop("Normal power calculation is unavailable for this test.",
+         call. = FALSE)
+
+  z <- qnorm(if (alternative == "two.sided") 1 - alpha / 2 else 1 - alpha)
+  variance_critical <- if (test %in% c("exact", "score", "score-cc"))
+    p0 * (1 - p0) else p1 * (1 - p1)
+  variance_alternative <- p1 * (1 - p1)
+  denominator <- sqrt(variance_alternative)
+  correction <- if (
+      test %in% c("score-cc", "wald-cc") &&
+      abs(p1 - p0) > 1 / (2 * n)
+    ) 1 / (2 * sqrt(n)) else 0
+
+  switch(alternative,
+    greater = 1 - pnorm(
+      (sqrt(n) * (p0 - p1) + z * sqrt(variance_critical) + correction) /
+        denominator
+    ),
+    less = pnorm(
+      (sqrt(n) * (p0 - p1) - z * sqrt(variance_critical) - correction) /
+        denominator
+    ),
+    two.sided = {
+      left <- pnorm(
+        (sqrt(n) * (p0 - p1) - z * sqrt(variance_critical) - correction) /
+          denominator
+      )
+      right <- 1 - pnorm(
+        (sqrt(n) * (p0 - p1) + z * sqrt(variance_critical) + correction) /
+          denominator
+      )
+      min(left + right, 1)
+    }
+  )
+}
+
+#' Sample size for a single-proportion target-value test
 #'
-#' Given any **two** of \code{\{n, alpha, power\}}, compute the third using a
-#' confidence-interval inversion approach for a one-sample proportion test
-#' against a known target value \code{p0}.
+#' Calculates the minimum sample size required to test a single proportion
+#' against a target value. The test statistic and the power-calculation method
+#' are selected independently. Regardless of the planning method, the returned
+#' result includes the exact binomial Type I error and power of the resulting
+#' discrete rejection region.
 #'
-#' @param p0 Target (null hypothesis) proportion. Must be in (0, 1).
-#' @param p1 Expected (alternative hypothesis) proportion. Must be in (0, 1).
-#' @param n Sample size (integer). Leave \code{NULL} to compute it.
-#' @param alpha Significance level (Type I error). Leave \code{NULL} to compute it.
-#' @param power Desired test power (1 - Type II error). Leave \code{NULL} to compute it.
-#' @param alternative Direction of the alternative hypothesis.
-#'   One of \code{"greater"}, \code{"less"}, or \code{"two.sided"}.
-#' @param method Confidence interval method for test inversion.
-#'   One of \code{"wald"}, \code{"wald-cc"}, \code{"wilson"},
-#'   \code{"wilson-cc"}, \code{"agresti-coull"}, \code{"jeffreys"},
-#'   or \code{"clopper-pearson"}.
-#' @param n.max Maximum sample size (only used when computing \code{n}).
-#' @param tol Tolerance passed to \code{\link{uniroot}} when solving \code{alpha}. Default 1e-8.
-#' @return An object of class \code{sample_size_proportion}.
-#'   \itemize{
-#'     \item If computing \code{n}: returns an integer sample size.
-#'     \item If computing \code{power}: returns a numeric power in \code{[0, 1]}.
-#'     \item If computing \code{alpha}: returns a numeric significance level in \code{(0, 1)}.
-#'   }
-#'   Metadata is stored in attributes (\code{method}, \code{p0}, \code{p1}, \code{alpha},
-#'   \code{power}, \code{x_crit}, \code{alternative}, \code{type}).
-#'   Use \code{\link{print}} for full context.
+#' @param p0 Null or target proportion in `(0, 1)`.
+#' @param p1 Anticipated proportion under the alternative in `(0, 1)`.
+#' @param alpha Target significance level in `(0, 1)`.
+#' @param power Target power in `(0, 1)`.
+#' @param alternative One of `"greater"`, `"less"`, or `"two.sided"`.
+#' @param test Rejection-region method. One of `"exact"`, `"score"`,
+#'   `"score-cc"`, `"wald"`, `"wald-cc"`, `"agresti-coull"`, or
+#'   `"jeffreys"`.
+#' @param power_method Power calculation used to select the sample size:
+#'   `"binomial"` enumerates the discrete binomial distribution and
+#'   requires both actual alpha and actual power to meet their targets;
+#'   `"normal"` uses the continuous normal approximation and is available
+#'   for exact, Score, and Wald tests, with or without continuity correction.
+#' @param n.max Maximum sample size considered. Default 1000000.
+#'
+#' @return An object of class `sample_size_proportion`. The required
+#'   sample size is available as `x$n`. The object also contains target
+#'   and planning power, exact achieved power, actual alpha, and critical
+#'   success counts.
+#'
+#' @details
+#' `test = "score", power_method = "normal"` uses the null variance for
+#' the alpha term and the alternative variance for the beta term. This is the
+#' normal-approximation procedure used by the CMDE target-value formula.
+#' With an infinite population, `test = "exact"` and `test = "score"` have
+#' the same normal-approximation formula, matching PASS. The test choice still
+#' determines the discrete rejection region used for the reported actual alpha
+#' and achieved power.
 #'
 #' @examples
-#' # Mode 1 -- compute n (given alpha and power)
-#' sample_size_proportion(p0 = 0.2, p1 = 0.35,
-#'                        alpha = 0.025, power = 0.8, method = "wilson")
+#' # Exact binomial design
+#' sample_size_proportion(
+#'   p0 = 0.2, p1 = 0.35, alpha = 0.05, power = 0.8,
+#'   alternative = "greater"
+#' )
 #'
-#' # Mode 2 -- compute power (given n and alpha)
-#' sample_size_proportion(p0 = 0.2, p1 = 0.35,
-#'                        n = 60, alpha = 0.025, method = "wald-cc")
-#'
-#' # Mode 3 -- compute alpha (given n and power)
-#' sample_size_proportion(p0 = 0.2, p1 = 0.35,
-#'                        n = 60, power = 0.8, method = "clopper-pearson")
+#' # CMDE continuous normal approximation
+#' sample_size_proportion(
+#'   p0 = 0.85, p1 = 0.90, alpha = 0.05, power = 0.8,
+#'   alternative = "two.sided", test = "score", power_method = "normal"
+#' )
 #'
 #' @export
 sample_size_proportion <- function(
-    p0 = 0.2,
-    p1 = 0.35,
-    n = NULL,
-    alpha = NULL,
-    power = NULL,
+    p0,
+    p1,
+    alpha = 0.05,
+    power = 0.80,
     alternative = c("greater", "less", "two.sided"),
-    method = c("wilson", "wald", "wald-cc", "agresti-coull",
-               "jeffreys", "wilson-cc", "clopper-pearson"),
-    n.max = 1e6,
-    tol = 1e-8) {
+    test = c("exact", "score", "score-cc", "wald", "wald-cc",
+             "agresti-coull", "jeffreys"),
+    power_method = c("binomial", "normal"),
+    n.max = 1e6) {
 
   alternative <- match.arg(alternative)
-  method      <- match.arg(method)
+  test <- match.arg(test)
+  power_method <- match.arg(power_method)
+  .ss_probability(p0, "p0")
+  .ss_probability(p1, "p1")
+  alpha <- .ss_probability(alpha, "alpha")
+  power <- .ss_probability(power, "power")
+  n.max <- .ss_integer(n.max, "n.max", 2L)
 
-  # Input validation
-  if (!is.numeric(p0) || length(p0) != 1L || !is.finite(p0) || p0 <= 0 || p0 >= 1)
-    stop("'p0' must be a single finite value in (0, 1), got ", p0)
-  if (!is.numeric(p1) || length(p1) != 1L || !is.finite(p1) || p1 <= 0 || p1 >= 1)
-    stop("'p1' must be a single finite value in (0, 1), got ", p1)
-  if (!is.numeric(n.max) || length(n.max) != 1L ||
-      !is.finite(n.max) || n.max < 2L || n.max != floor(n.max))
-    stop("'n.max' must be a single integer >= 2, got ", n.max)
+  if (alternative == "greater" && p1 <= p0)
+    stop("For alternative = 'greater', p1 must be greater than p0.", call. = FALSE)
+  if (alternative == "less" && p1 >= p0)
+    stop("For alternative = 'less', p1 must be less than p0.", call. = FALSE)
+  if (alternative == "two.sided" && p1 == p0)
+    stop("For alternative = 'two.sided', p1 must differ from p0.", call. = FALSE)
+  if (power_method == "normal" &&
+      !test %in% c("exact", "score", "score-cc", "wald", "wald-cc"))
+    stop("power_method = 'normal' is unavailable for this test.",
+         call. = FALSE)
 
-  given_n <- !is.null(n)
-  given_a <- !is.null(alpha)
-  given_p <- !is.null(power)
-  n_given <- sum(given_n, given_a, given_p)
-
-  if (n_given < 2L)
-    stop("At least two of {n, alpha, power} must be supplied.")
-  if (n_given == 3L) {
-    mode <- "check"
-    n_check <- n; alpha_check <- alpha; power_check <- power
-  } else if (!given_n) {
-    mode <- "solve_n"
-  } else if (!given_a) {
-    mode <- "solve_a"
-    if (!is.numeric(n) || length(n) != 1L || !is.finite(n) ||
-        n < 2L || n != floor(n))
-      stop("'n' must be a single integer >= 2, got ", n)
-  } else {
-    mode <- "solve_p"
-    if (!is.numeric(n) || length(n) != 1L || !is.finite(n) ||
-        n < 2L || n != floor(n))
-      stop("'n' must be a single integer >= 2, got ", n)
-  }
-
-  # Direction check — only for solve_n, solve_a, and solve_p modes
-  if (mode != "check") {
-    if (alternative == "greater" && p1 <= p0)
-      stop("For alternative = 'greater', p1 must be > p0.")
-    if (alternative == "less" && p1 >= p0)
-      stop("For alternative = 'less', p1 must be < p0.")
-    if (alternative == "two.sided" && p1 == p0)
-      stop("For alternative = 'two.sided', p1 must differ from p0.")
-  }
-
-  # Critical value helper functions (one-sided, parameterised by alpha)
-  # Minimum x such that the one-sided lower bound > p0 (for "greater")
-  find_x_greater <- function(n_val, a_val) {
-    z_a <- qnorm(1 - a_val)
-
-    lb <- switch(method,
-      wald = function(k) {
-        p_h <- k / n_val
-        p_h - z_a * sqrt(p_h * (1 - p_h) / n_val)
-      },
-      `wald-cc` = function(k) {
-        p_h <- k / n_val
-        p_h - z_a * sqrt(p_h * (1 - p_h) / n_val) - 1 / (2 * n_val)
-      },
-      wilson = function(k) {
-        p_h   <- k / n_val
-        denom <- 1 + z_a^2 / n_val
-        (p_h + z_a^2 / (2 * n_val) -
-           z_a * sqrt(p_h * (1 - p_h) / n_val + z_a^2 / (4 * n_val^2))) / denom
-      },
-      `wilson-cc` = function(k) {
-        p_h   <- k / n_val
-        denom <- 1 + z_a^2 / n_val
-        (p_h + z_a^2 / (2 * n_val) -
-           z_a * sqrt(p_h * (1 - p_h) / n_val + z_a^2 / (4 * n_val^2))) / denom -
-          1 / (2 * n_val)
-      },
-      `agresti-coull` = function(k) {
-        n_t <- n_val + z_a^2
-        p_t <- (k + z_a^2 / 2) / n_t
-        p_t - z_a * sqrt(p_t * (1 - p_t) / n_t)
-      },
-      jeffreys = function(k) {
-        qbeta(a_val, k + 0.5, n_val - k + 0.5)
-      },
-      `clopper-pearson` = function(k) {
-        qbeta(a_val, k, n_val - k + 1)
-      }
-    )
-
-    if (lb(n_val) <= p0) return(n_val + 1L)
-    if (lb(0L) > p0)     return(0L)
-
-    lo <- 0L
-    hi <- n_val
-    while (lo < hi) {
-      mid <- (lo + hi) %/% 2L
-      if (lb(mid) > p0) hi <- mid else lo <- mid + 1L
-    }
-    lo
-  }
-
-  # Maximum x such that the one-sided upper bound < p0 (for "less")
-  find_x_less <- function(n_val, a_val) {
-    z_a <- qnorm(1 - a_val)
-
-    ub <- switch(method,
-      wald = function(k) {
-        p_h <- k / n_val
-        p_h + z_a * sqrt(p_h * (1 - p_h) / n_val)
-      },
-      `wald-cc` = function(k) {
-        p_h <- k / n_val
-        p_h + z_a * sqrt(p_h * (1 - p_h) / n_val) + 1 / (2 * n_val)
-      },
-      wilson = function(k) {
-        p_h   <- k / n_val
-        denom <- 1 + z_a^2 / n_val
-        (p_h + z_a^2 / (2 * n_val) +
-           z_a * sqrt(p_h * (1 - p_h) / n_val + z_a^2 / (4 * n_val^2))) / denom
-      },
-      `wilson-cc` = function(k) {
-        p_h   <- k / n_val
-        denom <- 1 + z_a^2 / n_val
-        (p_h + z_a^2 / (2 * n_val) +
-           z_a * sqrt(p_h * (1 - p_h) / n_val + z_a^2 / (4 * n_val^2))) / denom +
-          1 / (2 * n_val)
-      },
-      `agresti-coull` = function(k) {
-        n_t <- n_val + z_a^2
-        p_t <- (k + z_a^2 / 2) / n_t
-        p_t + z_a * sqrt(p_t * (1 - p_t) / n_t)
-      },
-      jeffreys = function(k) {
-        qbeta(1 - a_val, k + 0.5, n_val - k + 0.5)
-      },
-      `clopper-pearson` = function(k) {
-        qbeta(1 - a_val, k + 1, n_val - k)
-      }
-    )
-
-    if (ub(0L) >= p0) return(-1L)
-    if (ub(n_val) < p0) return(n_val)
-
-    lo <- 0L
-    hi <- n_val
-    while (lo < hi) {
-      mid <- (lo + hi + 1L) %/% 2L
-      if (ub(mid) < p0) lo <- mid else hi <- mid - 1L
-    }
-    lo
-  }
-
-  # Power calculator (parameterised by alpha)
-  calc_power <- function(n_val, a_val) {
-    if (alternative == "greater") {
-      x_c <- find_x_greater(n_val, a_val)
-      if (x_c > n_val) return(0)
-      1 - pbinom(x_c - 1L, n_val, p1)
-    } else if (alternative == "less") {
-      x_c <- find_x_less(n_val, a_val)
-      if (x_c < 0L) return(0)
-      pbinom(x_c, n_val, p1)
-    } else {
-      x_l  <- find_x_less(n_val, a_val / 2)
-      x_u  <- find_x_greater(n_val, a_val / 2)
-      p_lo <- if (x_l >= 0L) pbinom(x_l, n_val, p1) else 0
-      p_hi <- if (x_u <= n_val) 1 - pbinom(x_u - 1L, n_val, p1) else 0
-      min(p_lo + p_hi, 1)
-    }
-  }
-
-  # Construct result
-  make_result <- function(n_val, a_val, p_val, x_c, typ, note = NULL) {
-    scalars <- list(solve_n = n_val, solve_p = p_val, solve_a = a_val, check = a_val)
-    result  <- scalars[[typ]]
-    if (typ == "solve_n") result <- as.integer(result)
-    structure(result, class = "sample_size_proportion",
-      n           = n_val,
-      method      = method,
-      p0          = p0,
-      p1          = p1,
-      alpha       = a_val,
-      power       = p_val,
-      x_crit      = x_c,
-      alternative = alternative,
-      type        = typ,
-      note        = note)
-  }
-
-  # Dispatch
-  # Mode A: compute n (given alpha and power)
-  if (mode == "solve_n") {
-    if (!is.numeric(alpha) || length(alpha) != 1L || !is.finite(alpha) ||
-        alpha <= 0 || alpha >= 1)
-      stop("'alpha' must be a single finite value in (0, 1), got ", alpha)
-    if (!is.numeric(power) || length(power) != 1L || !is.finite(power) ||
-        power <= 0 || power >= 1)
-      stop("'power' must be a single finite value in (0, 1), got ", power)
-
-    z_alpha <- qnorm(if (alternative == "two.sided") 1 - alpha / 2
-                     else 1 - alpha)
-    z_beta  <- qnorm(power)
-
-    n_start <- ceiling(
-      (z_alpha * sqrt(p0 * (1 - p0)) + z_beta * sqrt(p1 * (1 - p1)))^2 /
-        (p1 - p0)^2
-    )
-    n_start <- max(2L, n_start - 5L)
-
-    n_cur <- n_start
-    while (n_cur <= n.max) {
-      p_ach <- calc_power(n_cur, alpha)
-      if (p_ach >= power) {
-        xc <- if (alternative == "greater") find_x_greater(n_cur, alpha)
-              else if (alternative == "less") find_x_less(n_cur, alpha)
-              else c(lower = find_x_less(n_cur, alpha / 2),
-                     upper = find_x_greater(n_cur, alpha / 2))
-
-        # Backtrack: find the true minimum n that satisfies
-        n_best <- n_cur
-        n_min <- max(2L, n_cur %/% 2L)
-        for (n_back in (n_cur - 1L):n_min) {
-          if (calc_power(n_back, alpha) >= power) {
-            n_best <- n_back
-          }
-        }
-        if (n_best != n_cur) {
-          xc <- if (alternative == "greater") find_x_greater(n_best, alpha)
-                else if (alternative == "less") find_x_less(n_best, alpha)
-                else c(lower = find_x_less(n_best, alpha / 2),
-                       upper = find_x_greater(n_best, alpha / 2))
-        }
-        return(make_result(n_best, alpha,
-                           calc_power(n_best, alpha), xc, "solve_n"))
-      }
-      n_cur <- n_cur + 1L
-    }
-
-    note <- sprintf(
-      "Method '%s' cannot reach target power = %.2f at n.max = %d (p0 = %.4f, p1 = %.4f)",
-      method, power, n.max, p0, p1
-    )
-    warning(note)
-    return(make_result(n.max, alpha, calc_power(n.max, alpha), NULL,
-                       "solve_n", note = note))
-  }
-
-  # Mode B: compute power (given n and alpha)
-  if (mode == "solve_p") {
-    if (!is.numeric(alpha) || length(alpha) != 1L || !is.finite(alpha) ||
-        alpha <= 0 || alpha >= 1)
-      stop("'alpha' must be a single finite value in (0, 1), got ", alpha)
-    p_ach <- calc_power(n, alpha)
-    xc <- if (alternative == "greater") find_x_greater(n, alpha)
-          else if (alternative == "less") find_x_less(n, alpha)
-          else c(lower = find_x_less(n, alpha / 2),
-                 upper = find_x_greater(n, alpha / 2))
-    return(make_result(n, alpha, p_ach, xc, "solve_p"))
-  }
-
-  # Boundary alpha helpers — given x_crit, find alpha such that
-  #   CI_lower(x_crit) = p0 ("greater") or
-  #   CI_upper(x_crit) = p0 ("less")
-  # Alpha at which the one-sided lower bound at x equals p0 ("greater")
-  boundary_alpha_greater <- function(x_val, n_val) {
-    switch(method,
-      wald = {
-        # z * sqrt(x(n-x)/n³) = x/n - p0
-        if (x_val == 0L || x_val == n_val) return(0.5)
-        z_h <- (x_val / n_val - p0) * sqrt(n_val^3 / (x_val * (n_val - x_val)))
-        if (z_h <= 0) return(0.5)
-        1 - pnorm(z_h)
-      },
-      `wald-cc` = {
-        if (x_val == 0L || x_val == n_val) return(0.5)
-        z_h <- (x_val / n_val - p0 - 1 / (2 * n_val)) *
-          sqrt(n_val^3 / (x_val * (n_val - x_val)))
-        if (z_h <= 0) return(0.5)
-        1 - pnorm(z_h)
-      },
-      wilson = {
-        if (x_val == 0L || x_val == n_val) return(0.5)
-
-        # Solve CI_lower(x) = p0 via uniroot (monotonic function)
-        f_z <- function(z_val) {
-          denom <- 1 + z_val^2 / n_val
-          (x_val / n_val + z_val^2 / (2 * n_val) -
-             z_val * sqrt((x_val / n_val) * (1 - x_val / n_val) / n_val +
-                          z_val^2 / (4 * n_val^2))) / denom - p0
-        }
-        tryCatch(
-          uniroot(f_z, c(1e-10, 8), tol = tol)$root |> {\(z) 1 - pnorm(z)}(),
-          error = function(e) 0.5
-        )
-      },
-      `wilson-cc` = {
-        if (x_val == 0L || x_val == n_val) return(0.5)
-        f_z <- function(z_val) {
-          denom <- 1 + z_val^2 / n_val
-          (x_val / n_val + z_val^2 / (2 * n_val) -
-             z_val * sqrt((x_val / n_val) * (1 - x_val / n_val) / n_val +
-                          z_val^2 / (4 * n_val^2))) / denom -
-            1 / (2 * n_val) - p0
-        }
-        tryCatch(
-          uniroot(f_z, c(1e-10, 8), tol = tol)$root |> {\(z) 1 - pnorm(z)}(),
-          error = function(e) 0.5
-        )
-      },
-      `agresti-coull` = {
-        if (x_val == 0L || x_val == n_val) return(0.5)
-
-        # n_tilde = n + z², p_tilde = (x + z²/2) / n_tilde; implicitly solve for z
-        f_z <- function(z_val) {
-          n_t <- n_val + z_val^2
-          p_t <- (x_val + z_val^2 / 2) / n_t
-          p_t - z_val * sqrt(p_t * (1 - p_t) / n_t) - p0
-        }
-        tryCatch(
-          uniroot(f_z, c(1e-10, 8), tol = tol)$root |> {\(z) 1 - pnorm(z)}(),
-          error = function(e) 0.5
-        )
-      },
-      jeffreys = {
-        pbeta(p0, x_val + 0.5, n_val - x_val + 0.5)
-      },
-      `clopper-pearson` = {
-        if (x_val == 0L) return(1)
-        if (x_val == n_val) return(0)
-        pbeta(p0, x_val, n_val - x_val + 1)
-      }
-    )
-  }
-
-  # Alpha at which the one-sided upper bound at x equals p0 ("less")
-  boundary_alpha_less <- function(x_val, n_val) {
-    switch(method,
-      wald = {
-        if (x_val == 0L || x_val == n_val) return(0.5)
-        z_h <- (p0 - x_val / n_val) * sqrt(n_val^3 / (x_val * (n_val - x_val)))
-        if (z_h <= 0) return(0.5)
-        1 - pnorm(z_h)
-      },
-      `wald-cc` = {
-        if (x_val == 0L || x_val == n_val) return(0.5)
-        z_h <- (p0 - x_val / n_val - 1 / (2 * n_val)) *
-          sqrt(n_val^3 / (x_val * (n_val - x_val)))
-        if (z_h <= 0) return(0.5)
-        1 - pnorm(z_h)
-      },
-      wilson = {
-        if (x_val == 0L || x_val == n_val) return(0.5)
-        f_z <- function(z_val) {
-          denom <- 1 + z_val^2 / n_val
-          (x_val / n_val + z_val^2 / (2 * n_val) +
-             z_val * sqrt((x_val / n_val) * (1 - x_val / n_val) / n_val +
-                          z_val^2 / (4 * n_val^2))) / denom - p0
-        }
-        tryCatch(
-          uniroot(f_z, c(1e-10, 8), tol = tol)$root |> {\(z) 1 - pnorm(z)}(),
-          error = function(e) 0.5
-        )
-      },
-      `wilson-cc` = {
-        if (x_val == 0L || x_val == n_val) return(0.5)
-        f_z <- function(z_val) {
-          denom <- 1 + z_val^2 / n_val
-          (x_val / n_val + z_val^2 / (2 * n_val) +
-             z_val * sqrt((x_val / n_val) * (1 - x_val / n_val) / n_val +
-                          z_val^2 / (4 * n_val^2))) / denom +
-            1 / (2 * n_val) - p0
-        }
-        tryCatch(
-          uniroot(f_z, c(1e-10, 8), tol = tol)$root |> {\(z) 1 - pnorm(z)}(),
-          error = function(e) 0.5
-        )
-      },
-      `agresti-coull` = {
-        if (x_val == 0L || x_val == n_val) return(0.5)
-        f_z <- function(z_val) {
-          n_t <- n_val + z_val^2
-          p_t <- (x_val + z_val^2 / 2) / n_t
-          p_t + z_val * sqrt(p_t * (1 - p_t) / n_t) - p0
-        }
-        tryCatch(
-          uniroot(f_z, c(1e-10, 8), tol = tol)$root |> {\(z) 1 - pnorm(z)}(),
-          error = function(e) 0.5
-        )
-      },
-      jeffreys = {
-        1 - pbeta(p0, x_val + 0.5, n_val - x_val + 0.5)
-      },
-      `clopper-pearson` = {
-        if (x_val == n_val) return(1)
-        if (x_val == 0L) return(0)
-        1 - pbeta(p0, x_val + 1, n_val - x_val)
-      }
-    )
-  }
-
-  # Mode C: compute alpha (given n and power)
-  # Instead of solving the stepwise power function directly, we:
-  #   (1) Determine the critical x that achieves the target power, then
-  #   (2) Compute the boundary alpha at which the CI at x just excludes p0.
-  # This yields a unique and well-defined answer.
-  # + When all three parameters are supplied, enters "check" mode.
-  target_power <- if (mode == "solve_a") power else power_check
-  note <- NULL
-
-  if (alternative == "greater") {
-    x_search_start <- max(floor(n * p0) + 1L, qbinom(1 - target_power, n, p1,
-                                     lower.tail = TRUE))
-    x_found <- NULL
-    for (x_candidate in x_search_start:n) {
-      pwr <- 1 - pbinom(x_candidate - 1L, n, p1)
-      if (pwr >= target_power - 1e-12) {
-        x_found <- x_candidate
+  n_result <- NULL
+  planning_power <- NULL
+  if (power_method == "normal") {
+    for (n in seq.int(2L, n.max)) {
+      candidate_power <- .ss_proportion_normal_power(
+        n, p0, p1, alpha, alternative, test
+      )
+      if (candidate_power >= power) {
+        n_result <- n
+        planning_power <- candidate_power
         break
       }
     }
-    if (is.null(x_found)) {
-      max_pwr <- 1 - pbinom(x_search_start - 1L, n, p1)
-      note <- sprintf(
-        "Cannot achieve target power = %.4f with n = %d (max = %.4f)",
-        target_power, n, max_pwr
+  } else {
+    for (n in seq.int(2L, n.max)) {
+      candidate <- .ss_proportion_oc(
+        n, p0, p1, alpha, alternative, test
       )
-      warning(note)
-      a_root <- 0.5; p_ach <- 0; xc <- n + 1L
-    } else {
-      a_root <- boundary_alpha_greater(x_found, n)
-
-      # Verify and fine-tune: ensure find_x_greater returns x_found and calc_power is consistent
-      xc_verify <- find_x_greater(n, a_root)
-      if (xc_verify != x_found) {
-
-        # For the greater test: increasing alpha narrows the CI, raising the lower bound,
-        # so x_found stably excludes p0
-        for (k in seq(1.001, 1.5, length.out = 20)) {
-          a_try <- min(boundary_alpha_greater(x_found, n) * k, 0.999)
-          if (find_x_greater(n, a_try) == x_found) {
-            a_root <- a_try
-            break
-          }
-        }
-      }
-
-      # Recompute power with the final alpha
-      p_ach <- calc_power(n, a_root)
-      xc <- x_found
-    }
-  } else if (alternative == "less") {
-    x_search_start <- min(n - 1L, ceiling(n * p0) - 1L,
-                          qbinom(target_power, n, p1, lower.tail = TRUE))
-    x_found <- NULL
-    for (x_candidate in x_search_start:0L) {
-      pwr <- pbinom(x_candidate, n, p1)
-      if (pwr >= target_power - 1e-12) {
-        x_found <- x_candidate
+      if (candidate$actual_power >= power &&
+          candidate$actual_alpha <= alpha + 1e-12) {
+        n_result <- n
+        planning_power <- candidate$actual_power
         break
       }
     }
-    if (is.null(x_found)) {
-      max_pwr <- pbinom(x_search_start, n, p1)
-      note <- sprintf(
-        "Cannot achieve target power = %.4f with n = %d (max = %.4f)",
-        target_power, n, max_pwr
-      )
-      warning(note)
-      a_root <- 0.5; p_ach <- 0; xc <- -1L
-    } else {
-      a_root <- boundary_alpha_less(x_found, n)
-
-      # Verify: ensure find_x_less returns x_found (not x_found - 1)
-      xc_verify <- find_x_less(n, a_root)
-      if (xc_verify != x_found) {
-
-        # For the less test: increasing alpha narrows the CI, lowering the upper bound
-        for (k in seq(1.001, 1.5, length.out = 20)) {
-          a_try <- min(boundary_alpha_less(x_found, n) * k, 0.999)
-          if (find_x_less(n, a_try) == x_found) {
-            a_root <- a_try
-            break
-          }
-        }
-      }
-      p_ach <- calc_power(n, a_root)
-      xc <- x_found
-    }
-  } else {
-    if (p1 > p0) {
-      x_search_start <- max(floor(n * p0) + 1L, qbinom(1 - target_power, n, p1,
-                                       lower.tail = TRUE))
-      x_found <- NULL
-      for (x_candidate in x_search_start:n) {
-        pwr <- 1 - pbinom(x_candidate - 1L, n, p1)
-        if (pwr >= target_power - 1e-12) {
-          x_found <- x_candidate
-          break
-        }
-      }
-      if (is.null(x_found)) {
-        max_pwr <- 1 - pbinom(x_search_start - 1L, n, p1)
-        note <- sprintf("Cannot achieve power = %.4f with n = %d (max = %.4f)",
-                        target_power, n, max_pwr)
-        warning(note)
-        a_root <- 0.5; p_ach <- 0; xc <- c(-1L, n + 1L)
-      } else {
-        a_half <- boundary_alpha_greater(x_found, n)
-
-        # Verify one-sided alpha stability
-        xc_verify <- find_x_greater(n, a_half)
-        if (xc_verify != x_found) {
-          for (k in seq(1.001, 1.5, length.out = 20)) {
-            a_try <- min(boundary_alpha_greater(x_found, n) * k, 0.999)
-            if (find_x_greater(n, a_try) == x_found) {
-              a_half <- a_try
-              break
-            }
-          }
-        }
-        a_root <- 2 * a_half
-        if (a_root >= 1) a_root <- 0.999
-        x_low <- find_x_less(n, a_half)
-        p_ach <- calc_power(n, a_root)
-        xc <- c(lower = x_low, upper = x_found)
-      }
-    } else {
-      x_search_start <- min(n - 1L, ceiling(n * p0) - 1L,
-                            qbinom(target_power, n, p1, lower.tail = TRUE))
-      x_found <- NULL
-      for (x_candidate in x_search_start:0L) {
-        pwr <- pbinom(x_candidate, n, p1)
-        if (pwr >= target_power - 1e-12) {
-          x_found <- x_candidate
-          break
-        }
-      }
-      if (is.null(x_found)) {
-        max_pwr <- pbinom(x_search_start, n, p1)
-        note <- sprintf("Cannot achieve power = %.4f with n = %d (max = %.4f)",
-                        target_power, n, max_pwr)
-        warning(note)
-        a_root <- 0.5; p_ach <- 0; xc <- c(-1L, n + 1L)
-      } else {
-        a_half <- boundary_alpha_less(x_found, n)
-
-        # Verify one-sided alpha stability
-        xc_verify <- find_x_less(n, a_half)
-        if (xc_verify != x_found) {
-          for (k in seq(1.001, 1.5, length.out = 20)) {
-            a_try <- min(boundary_alpha_less(x_found, n) * k, 0.999)
-            if (find_x_less(n, a_try) == x_found) {
-              a_half <- a_try
-              break
-            }
-          }
-        }
-        a_root <- 2 * a_half
-        if (a_root >= 1) a_root <- 0.999
-        x_high <- find_x_greater(n, a_half)
-        p_ach <- calc_power(n, a_root)
-        xc <- c(lower = x_found, upper = x_high)
-      }
-    }
+  }
+  if (is.null(n_result)) {
+    stop(sprintf("Target power %.4f is not reached at n.max = %d.",
+                 power, n.max), call. = FALSE)
   }
 
-  if (mode == "check") {
-    return(make_result(n_check, a_root, p_ach, xc, "check"))
-  }
+  operating <- .ss_proportion_oc(
+    n_result, p0, p1, alpha, alternative, test
+  )
+  critical <- operating$critical
 
-  make_result(n, a_root, p_ach, xc, "solve_a", note = note)
+  structure(list(
+    n = as.integer(n_result),
+    p0 = p0,
+    p1 = p1,
+    alternative = alternative,
+    test = test,
+    power_method = power_method,
+    target_alpha = alpha,
+    actual_alpha = operating$actual_alpha,
+    target_power = power,
+    planning_power = planning_power,
+    achieved_power = operating$actual_power,
+    alpha_met = operating$actual_alpha <= alpha + 1e-12,
+    critical_lower = unname(critical[["lower"]]),
+    critical_upper = unname(critical[["upper"]])
+  ), class = "sample_size_proportion")
 }
 
-# S3 print method
+.ss_test_label <- function(test) {
+  switch(test,
+    exact = "Exact binomial test",
+    score = "Score Z test using S(P0)",
+    `score-cc` = "Score Z test using S(P0), continuity corrected",
+    wald = "Wald Z test using S(Phat)",
+    `wald-cc` = "Wald Z test using S(Phat), continuity corrected",
+    `agresti-coull` = "Agresti-Coull interval inversion",
+    jeffreys = "Jeffreys interval inversion"
+  )
+}
 
+#' Print single-proportion target-value sample-size results
+#'
+#' @param x A `sample_size_proportion` result.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged `x`, invisibly.
 #' @export
 print.sample_size_proportion <- function(x, ...) {
-  type_label <- switch(attr(x, "type"),
-    solve_n = "Compute n from alpha and power",
-    solve_p = "Compute power from n and alpha",
-    solve_a = "Compute alpha from n and power",
-    check   = "Consistency check",
-    "Single-arm target value test"
-  )
+  relation_0 <- switch(x$alternative,
+    greater = "<=", less = ">=", two.sided = "=")
+  relation_1 <- switch(x$alternative,
+    greater = ">", less = "<", two.sided = "!=")
 
-  typ <- attr(x, "type")
-  if (typ == "solve_n") {
-    n_show <- as.integer(x)
-    a_show <- attr(x, "alpha")
-    p_show <- attr(x, "power")
-  } else if (typ == "solve_p") {
-    n_show <- attr(x, "n")
-    a_show <- attr(x, "alpha")
-    p_show <- as.numeric(x)
+  cat("Sample size for a single-proportion target-value test\n")
+  cat(sprintf("  Test                  : %s\n", .ss_test_label(x$test)))
+  cat(sprintf("  Power calculation     : %s\n",
+              if (x$power_method == "normal") "Normal approximation"
+              else "Binomial enumeration"))
+  cat(sprintf("  H0: p %s %.4f\n", relation_0, x$p0))
+  cat(sprintf("  H1: p %s %.4f\n", relation_1, x$p0))
+  cat(sprintf("  Expected p            : %.4f\n", x$p1))
+  cat(sprintf("  Sample size (n)       : %d\n", x$n))
+  cat(sprintf("  Target alpha          : %.6f\n", x$target_alpha))
+  cat(sprintf("  Actual alpha          : %.6f\n", x$actual_alpha))
+  cat(sprintf("  Alpha criterion       : %s\n",
+              if (x$alpha_met) "met" else "not met"))
+  cat(sprintf("  Target power          : %.6f\n", x$target_power))
+  if (x$power_method == "normal")
+    cat(sprintf("  Planning power        : %.6f (normal approximation)\n",
+                x$planning_power))
+  cat(sprintf("  Achieved power        : %.6f (binomial evaluation)\n",
+              x$achieved_power))
+
+  if (x$alternative == "greater") {
+    cat(sprintf("  Critical successes    : >= %d\n", x$critical_upper))
+  } else if (x$alternative == "less") {
+    cat(sprintf("  Critical successes    : <= %d\n", x$critical_lower))
   } else {
-    n_show <- attr(x, "n")
-    a_show <- as.numeric(x)
-    p_show <- attr(x, "power")
+    cat(sprintf("  Critical successes    : <= %d or >= %d\n",
+                x$critical_lower, x$critical_upper))
   }
-  alt    <- attr(x, "alternative")
-  p0_val <- attr(x, "p0")
-  xc     <- attr(x, "x_crit")
-
-  cat("Sample size for a single-arm target value test\n")
-  cat(sprintf("  Mode             : %s\n",           type_label))
-  cat(sprintf("  Method           : %s\n",           attr(x, "method")))
-  cat(sprintf("  H0: p %s %.4f\n",
-              if (alt == "greater") "<=" else
-              if (alt == "less") ">=" else "=", p0_val))
-  cat(sprintf("  H1: p %s %.4f\n",
-              if (alt == "greater") ">" else
-              if (alt == "less") "<" else "!=", p0_val))
-  cat(sprintf("  Expected p       : %.4f\n",         attr(x, "p1")))
-  cat(sprintf("  Sample size (n)  : %d\n",           n_show))
-  cat(sprintf("  Alpha            : %.6f\n",         a_show))
-  cat(sprintf("  Power            : %.6f\n",         p_show))
-  if (!is.null(xc)) {
-    if (length(xc) == 1L)
-      cat(sprintf("  Critical x       : %d\n", xc))
-    else
-      cat(sprintf("  Critical x       : [%d, %d]\n", xc[1L], xc[2L]))
-  }
-  note <- attr(x, "note")
-  if (!is.null(note))
-    cat(sprintf("  Note: %s\n", note))
   invisible(x)
 }

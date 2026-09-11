@@ -8,6 +8,7 @@
   x,
   method = c("grubbs", "esd", "dixon", "iqr"),
   type = c("difference", "percent"),
+  percent_denominator = c("reference", "mean", "candidate"),
   alpha = 0.05,
   coef = 1.5,
   ...
@@ -19,6 +20,9 @@
 \item{method}{Outlier detection method: "grubbs" (default), "esd", "dixon", "iqr"}
 
 \item{type}{Data type to compute: "difference" (default) or "percent" (percent difference)}
+
+\item{percent_denominator}{Denominator for percent differences: reference
+(default), pair mean, or candidate.}
 
 \item{alpha}{Significance level, default 0.05 (Grubbs/ESD/Dixon only)}
 

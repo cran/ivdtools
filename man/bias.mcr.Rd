@@ -9,18 +9,30 @@
   mdl,
   level = 0.95,
   interval = c("", "confidence", "prediction", "both"),
+  ci_method = c("auto", "analytic", "jackknife", "rank", "bootstrap_percentile",
+    "bootstrap_standard"),
+  bootstrap_replicates = 5000L,
+  seed = NULL,
   ...
 )
 }
 \arguments{
 \item{x}{mcr object (must call regression() first)}
 
-\item{mdl}{Medical decision levels (numeric vector), i.e., values of the test method}
+\item{mdl}{Medical decision levels (numeric vector) on the reference/X scale}
 
 \item{level}{Confidence level, default 0.95}
 
 \item{interval}{Interval type: "" (point estimate, default), "confidence" (confidence interval),
 "prediction" (prediction interval), "both" (confidence + prediction)}
+
+\item{ci_method}{Parameter-uncertainty method. \code{"auto"} uses percentile
+Bootstrap for Passing-Bablok and otherwise reuses the regression method.}
+
+\item{bootstrap_replicates}{Number of paired Bootstrap resamples; at least
+5000 when a Bootstrap method is used.}
+
+\item{seed}{Optional integer seed.}
 
 \item{...}{Additional arguments (currently unused).}
 }
@@ -29,13 +41,13 @@ Updated mcr object (invisible), results stored in $bias
 }
 \description{
 Compute bias at specified medical decision levels (MDL) based on stored regression results:
-bias = candidate - predicted_reference
-= x0 - (intercept + slope * x0)
-= -intercept + (1 - slope) * x0
+bias = predicted_candidate - reference
+= (intercept + slope * x0) - x0
+= intercept + (slope - 1) * x0
 }
 \details{
-Bias is the difference between the candidate method value and the estimated reference method
-value; a positive value indicates the candidate method is higher.
+Bias follows the conventional candidate-minus-reference direction; a
+positive value indicates that the candidate method is higher.
 }
 \examples{
   obj <- mcr(ivd_mcr_example, "sid", "test", "ref")

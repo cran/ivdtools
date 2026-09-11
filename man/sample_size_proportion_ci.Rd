@@ -2,61 +2,51 @@
 % Please edit documentation in R/013-sample-size.R
 \name{sample_size_proportion_ci}
 \alias{sample_size_proportion_ci}
-\title{Sample size or half-width for a single proportion confidence interval}
+\title{Sample size for a single-proportion confidence interval}
 \usage{
 sample_size_proportion_ci(
   p,
-  n = NULL,
-  d = NULL,
+  half_width,
   conf.level = 0.95,
+  interval = c("two.sided", "lower", "upper"),
   method = c("wilson", "wald", "wald-cc", "agresti-coull", "jeffreys", "wilson-cc",
     "clopper-pearson"),
-  n.max = 1e+06,
-  tol = 1e-06
+  n.max = 1e+06
 )
 }
 \arguments{
-\item{p}{Expected proportion. Must lie in (0, 1). \strong{Required} -- no default.}
+\item{p}{Anticipated proportion in \verb{[0, 1]}. Boundary values are useful for
+one-sided exact intervals.}
 
-\item{n}{Sample size (integer). Provide this to compute \code{d},
-or leave \code{NULL} to compute \code{n} from \code{d}.}
-
-\item{d}{Desired half-width (margin of error). Provide this to compute
-\code{n}, or leave \code{NULL} to compute \code{d} from \code{n}.}
+\item{half_width}{For a two-sided interval, one half of the total interval
+width. For a one-sided interval, the maximum distance from the anticipated
+proportion to the confidence limit.}
 
 \item{conf.level}{Confidence level. Default 0.95.}
 
-\item{method}{Confidence interval method. One of:
-\code{"wald"}, \code{"wald-cc"}, \code{"wilson"}, \code{"wilson-cc"},
-\code{"agresti-coull"}, \code{"jeffreys"}, \code{"clopper-pearson"}.}
+\item{interval}{One of \code{"two.sided"}, \code{"lower"}, or \code{"upper"}.}
 
-\item{n.max}{Maximum sample size to search (only used when solving for
-\code{n}). Default 1e6.}
+\item{method}{Confidence interval method. One of \code{"wald"},
+\code{"wald-cc"}, \code{"wilson"}, \code{"wilson-cc"}, \code{"agresti-coull"},
+\code{"jeffreys"}, or \code{"clopper-pearson"}.}
 
-\item{tol}{Convergence tolerance. Default 1e-6.}
+\item{n.max}{Maximum sample size considered. Default 1000000.}
 }
 \value{
-An object of class \code{sample_size_proportion_ci}.
-\itemize{
-\item If \code{d} is given: returns an integer sample size \code{n}
-with metadata stored in attributes (\code{method}, \code{p},
-\code{d}, \code{conf.level}, \code{type}).
-\item If \code{n} is given: returns a numeric half-width \code{d}
-with metadata stored in attributes (\code{method}, \code{p},
-\code{n}, \code{conf.level}, \code{type}).
-}
-Use \code{\link{print}} to see full context.
+An object of class \code{sample_size_proportion_ci}. The required
+sample size is available as \code{x$n}. The returned object also contains
+the achieved half-width and the exact binomial coverage at the assumed
+value of \code{p}.
 }
 \description{
-Given a target proportion \code{p} and either \code{d} (half-width) or
-\code{n} (sample size), compute the unknown quantity using one of seven
-confidence interval methods.
+Calculates the minimum sample size whose two-sided confidence interval has
+total width no greater than twice \code{half_width}, or whose one-sided limit is
+no farther than \code{half_width} from the anticipated sample proportion.
 }
 \examples{
-# Mode 1: compute n (given p and d)
-sample_size_proportion_ci(p = 0.3, d = 0.05)
-
-# Mode 2: compute d (given p and n)
-sample_size_proportion_ci(p = 0.3, n = 320, conf.level = 0.99)
+sample_size_proportion_ci(p = 0.3, half_width = 0.05)
+sample_size_proportion_ci(
+  p = 0.3, half_width = 0.03, method = "clopper-pearson"
+)
 
 }

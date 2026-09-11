@@ -24,7 +24,8 @@ raw_to_table(
 
 \item{na.rm}{Whether to remove NA, default TRUE}
 
-\item{positive}{Specify the positive label (character); if non-NULL, levels will be uniformly mapped to positive/negative}
+\item{positive}{Specify the positive label (character); if non-NULL, levels will be uniformly mapped to positive/negative.
+If NULL, the last sorted level is treated as positive.}
 }
 \value{
 A fourfold_table object (list with S3 class "fourfold_table"), containing:

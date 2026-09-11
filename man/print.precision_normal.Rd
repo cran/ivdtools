@@ -15,6 +15,6 @@
 Invisibly returns \code{x}.
 }
 \description{
-Prints a table of Shapiro-Wilk test results per sample, including sample size,
-W statistic, and p-value.
+Prints the selected normality test result per sample, including the actual
+method, sample size, statistic name, statistic, and p-value.
 }

@@ -1,13 +1,3 @@
-#' Tukey HSD post-hoc test
-#'
-#' @param x    A \code{bottle_anova} object
-#' @param ...  Other arguments (passed to methods)
-#' @return The value returned by the dispatched method.
-#' @examples
-#'   obj <- bottle_anova(ivd_bottle_example, value ~ bottle)
-#'   res <- tukey(obj)
-#' @export
-tukey <- function(x, ...) UseMethod("tukey")
 
 #' bottle_anova constructor
 #'
@@ -300,7 +290,6 @@ print.bottle_anova <- function(x, ...) {
     formatC(x, format = "f", digits = digits)
   }
 
-  hdr <- paste(rep("=", 60), collapse = "")
   sep <- paste(rep("-", 60), collapse = "")
 
   # Header
@@ -406,7 +395,6 @@ print.tukey <- function(x, ...) {
     return(" ")
   }
 
-  hdr <- paste(rep("=", 60), collapse = "")
   sep <- paste(rep("-", 60), collapse = "")
 
   cat("\nTukey HSD Post-hoc Test\n")

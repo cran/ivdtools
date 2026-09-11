@@ -10,7 +10,6 @@ fit_equation(
   x = "x",
   y = "y",
   start = NULL,
-  df_col = NULL,
   lower = NULL,
   upper = NULL,
   constraints = NULL,
@@ -19,7 +18,7 @@ fit_equation(
 )
 }
 \arguments{
-\item{eq}{equation identifier: ID("E07"), name("4PLC"), category("sadler"),
+\item{eq}{equation identifier: ID("E07"), name("4PLC"),
 or a custom formula string ("y ~ a\emph{exp(-b}x)")}
 
 \item{data}{a data frame}
@@ -29,8 +28,6 @@ or a custom formula string ("y ~ a\emph{exp(-b}x)")}
 \item{y}{y variable column name (default "y")}
 
 \item{start}{named list of starting values (NULL=auto)}
-
-\item{df_col}{df column name for Sadler models (NULL=default 50)}
 
 \item{lower}{named list/vector of lower bounds (e.g. list(Vmax=0, Km=0))}
 
@@ -43,7 +40,7 @@ g(par) returns a vector; must satisfy all(g(par) = 0)}
 \item{weights}{weights: NULL(equal) / numeric vector / method name string
 methods: "equal", "1/y", "1/y^2", "1/x", "1/x^2"}
 
-\item{...}{additional arguments passed to nlsLM() / fit_vfp() / nloptr()}
+\item{...}{additional arguments passed to nlsLM() / nloptr()}
 }
 \value{
 an S3 object of class "fit_equation"
@@ -118,21 +115,5 @@ f8 <- fit_equation("E07", rep, x = "x", y = "y_mean",
   weights = rep$weight,
   start = list(A = 2, B = 100, C = 8, D = -1.5))
 print(f8)
-}
-
-# ==== Sadler variance function fitting ====
-\donttest{
-df_var <- data.frame(
-  conc = c(1, 2, 5, 10, 20, 50),
-  var  = c(0.1, 0.3, 0.8, 3.2, 12.5, 78.4)
-)
-
-# 9) Single Sadler model
-f9 <- fit_equation("V03", df_var, "conc", "var")
-print(f9)
-
-# 10) All 10 Sadler models
-f10 <- fit_equation("sadler", df_var, "conc", "var")
-print(f10)
 }
 }

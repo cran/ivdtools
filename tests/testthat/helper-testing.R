@@ -12,6 +12,16 @@ expect_num_equal <- function(object, expected, tolerance = 1e-8) {
   )
 }
 
+expect_centered_plot <- function(object) {
+  testthat::expect_s3_class(object, "ggplot")
+  testthat::expect_true(
+    is.character(object$labels$title) && length(object$labels$title) == 1L &&
+      nzchar(object$labels$title)
+  )
+  testthat::expect_equal(object$theme$plot.title$hjust, 0.5)
+  invisible(object)
+}
+
 manual_auc <- function(marker, truth) {
   pos <- marker[truth == 1]
   neg <- marker[truth == 0]

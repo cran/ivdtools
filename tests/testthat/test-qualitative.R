@@ -5,8 +5,16 @@ test_that("raw and count constructors produce the same 2x2 table", {
                   rep("positive", 3), rep("negative", 20))
   )
   from_raw <- raw_to_table(raw, "candidate", "reference", positive = "positive")
+  from_default <- raw_to_table(raw, "candidate", "reference")
   from_counts <- counts_to_table(10, 2, 20, 3)
   expect_equal(unname(from_raw$table), unname(from_counts$table))
+  expect_equal(unname(from_default$table), unname(from_counts$table))
+  default_diagnostics <- quietly_value(diagnostics(from_default))$diagnostics
+  expect_equal(
+    unname(c(default_diagnostics$tp, default_diagnostics$fp,
+             default_diagnostics$fn, default_diagnostics$tn)),
+    c(10, 2, 3, 20)
+  )
 })
 
 test_that("diagnostic point estimates agree with hand calculations", {
@@ -58,4 +66,18 @@ test_that("qualitative analysis rejects impossible counts and levels", {
   expect_error(counts_to_table(1.2, 0, 1, 0), "integer")
   bad <- data.frame(a = c("a", "b", "c"), b = c("a", "b", "c"))
   expect_error(raw_to_table(bad, "a", "b"), "exactly 2")
+})
+
+test_that("qualitative print methods return their objects invisibly", {
+  q <- counts_to_table(tp = 45, fp = 3, tn = 97, fn = 5)
+  q <- quietly_value(diagnostics(q))
+  q <- quietly_value(kappa(q))
+  q <- quietly_value(mcnemar(q))
+
+  for (object in list(q, q$diagnostics, q$kappa, q$mcnemar)) {
+    captured <- capture.output(visible <- withVisible(print(object)))
+    expect_false(visible$visible)
+    expect_identical(visible$value, object)
+    expect_true(length(captured) > 0)
+  }
 })

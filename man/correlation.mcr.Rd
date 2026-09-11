@@ -17,7 +17,7 @@
 Updated mcr object (invisible), results stored in $correlation
 }
 \description{
-Perform correlation analysis between the test method (X) and reference method (Y),
+Perform correlation analysis between the reference method (X) and candidate method (Y),
 supporting Pearson, Spearman, and Kendall methods.
 }
 \examples{

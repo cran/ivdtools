@@ -22,7 +22,10 @@
 \item{...}{Reserved arguments}
 }
 \value{
-Updated \code{precision} object with results stored in \code{$normal}
+Updated \code{precision} object with results stored in \code{$normal}.
+Each sample entry contains \code{test_method}, \code{statistic_name},
+\code{statistic}, \code{p_value}, and \code{n}; \code{W} is retained as a
+legacy alias only for Shapiro-Wilk results.
 }
 \description{
 Perform normality tests on the response values for each sample, underlying call to \code{normal_test()}.

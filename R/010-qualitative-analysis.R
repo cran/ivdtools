@@ -48,8 +48,6 @@ describe.fourfold_table <- function(x, ...) {
   n_col <- ncol(data)
 
   # Identify candidate and reference method names (excluding response column)
-  cand_name <- x$print$var_names$candidate
-  ref_name  <- x$print$var_names$reference
   id_var    <- x$print$var_names$id
 
   # Determine which columns to analyze: only exclude id column
@@ -231,7 +229,8 @@ print.describe_table <- function(x, ...) {
 #' @param reference   Reference method variable name (character), e.g. "method_standard"
 #' @param id          ID variable name (character), optional, used for duplicate detection in describe
 #' @param na.rm       Whether to remove NA, default TRUE
-#' @param positive    Specify the positive label (character); if non-NULL, levels will be uniformly mapped to positive/negative
+#' @param positive    Specify the positive label (character); if non-NULL, levels will be uniformly mapped to positive/negative.
+#'                   If NULL, the last sorted level is treated as positive.
 #'
 #' @return A fourfold_table object (list with S3 class "fourfold_table"), containing:
 #'         - $freq_raw        Raw frequencies (long format)
@@ -297,7 +296,9 @@ raw_to_table <- function(data, candidate, reference, id = NULL, na.rm = TRUE,
          "\n  candidate '", candidate, "' has ", nlevels(cand_vec), " level(s)",
          "\n  reference '", reference, "' has ", nlevels(ref_vec), " level(s)")
 
-  # Unify levels to positive / negative (if positive specified)
+  # Put the positive level first so downstream metrics consistently read
+  # [1, 1] as TP. With no explicit label, match the package default used by
+  # roc(): the last sorted level is treated as positive.
   if (!is.null(positive)) {
     for (nm in c("cand_vec", "ref_vec")) {
       vec <- get(nm)
@@ -311,6 +312,9 @@ raw_to_table <- function(data, candidate, reference, id = NULL, na.rm = TRUE,
       vec <- factor(new_lv[as.character(vec)], levels = new_lv)
       assign(nm, vec)
     }
+  } else {
+    cand_vec <- factor(cand_vec, levels = rev(sort(levels(cand_vec))))
+    ref_vec  <- factor(ref_vec, levels = rev(sort(levels(ref_vec))))
   }
 
   # Generate frequency table
@@ -593,6 +597,7 @@ print.fourfold_table <- function(x, margin = TRUE, ...) {
     if (has_kap)  cat("  [x] Kappa\n")      else cat("  [ ] Kappa\n")
     if (has_mcn)  cat("  [x] McNemar\n")    else cat("  [ ] McNemar\n")
   }
+  invisible(x)
 }
 
 
@@ -903,7 +908,6 @@ print.diagnostics <- function(x, digits = 3, ...) {
     }
   }
 
-  cl <- x$conf_level * 100
   cat(fmt_est_ci("Sensitivity",     x$sensitivity),  "\n")
   cat(fmt_est_ci("Specificity",     x$specificity),  "\n")
   cat(fmt_est_ci("PPV",             x$ppv),          "\n")
@@ -927,6 +931,7 @@ print.diagnostics <- function(x, digits = 3, ...) {
     "Confidence intervals for proportions use '%s' method.", x$ci_method))
   cat("\n")
   for (n in notes) cat(sprintf("  # %s\n", n))
+  invisible(x)
 }
 
 
@@ -1116,6 +1121,7 @@ print.kappa_table <- function(x, digits = 4, ...) {
     cat(sprintf("  # PABAK (prevalence = %.3f): 2 * p_obs - 1, assumes expected agreement = 0.5\n", x$prevalence))
   }
 
+  invisible(x)
 }
 
 
@@ -1245,4 +1251,5 @@ print.mcnemar_table <- function(x, ...) {
 
   sig <- if (x$p_value < 1 - x$conf.level) "Significant" else "Not significant"
   cat(sprintf("  Conclusion: %s at %.0f%% confidence level\n", sig, cl))
+  invisible(x)
 }

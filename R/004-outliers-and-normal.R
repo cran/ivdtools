@@ -260,6 +260,11 @@ outliers_test <- function(data, col, method = c("grubbs", "esd", "dixon", "iqr")
 
 # S3 print method
 
+#' Print an outlier detection result
+#'
+#' @param x An \code{outliers_test} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly.
 #' @export
 print.outliers_test <- function(x, ...) {
   method_labels <- c(
@@ -484,6 +489,11 @@ normal_test <- function(data, col, method = c("auto", "shapiro", "sw", "ad", "li
 
 # S3 print method
 
+#' Print a normality test result
+#'
+#' @param x A \code{normal_test} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly.
 #' @export
 print.normal_test <- function(x, ...) {
   .format_num <- function(xx, digits = 4L) {
@@ -525,6 +535,17 @@ print.normal_test <- function(x, ...) {
 
 # S3 plot method
 
+#' Plot normality diagnostics
+#'
+#' @param x A \code{normal_test} object.
+#' @param type One or both of \code{"qq"} and \code{"his"}.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly; requested plots are drawn as a
+#'   side effect. For fewer than three observations no plot is drawn.
+#' @examples
+#' d <- data.frame(value = rnorm(30))
+#' nt <- normal_test(d, "value")
+#' plot(nt, type = c("qq", "his"))
 #' @import ggplot2
 #' @export
 plot.normal_test <- function(x, type = c("qq", "his"), ...) {
@@ -619,6 +640,230 @@ plot.normal_test <- function(x, type = c("qq", "his"), ...) {
       ggplot2::theme(plot.title = ggplot2::element_text(hjust = 0.5))
     print(p_his)
   }
+
+  invisible(x)
+}
+
+
+#' Estimate bias using reference materials
+#'
+#' Calculates measurement bias and its interval according to Section 5.3 of
+#' YY/T 1789.2-2021. For each reference-material level, the uncertainty of the
+#' measured mean is calculated as \code{s / sqrt(n)} and expanded by \code{k}.
+#' This expanded uncertainty is then combined with the reference-material
+#' uncertainty. The function reports results only and applies no acceptance
+#' criterion.
+#'
+#' @param data A data frame containing replicate measurement results.
+#' @param result Name of the numeric measurement-result column.
+#' @param reference Reference-material assigned value. Supply a finite scalar,
+#'   a numeric vector with one value per row or level, or the name of a numeric
+#'   column in \code{data}.
+#' @param reference_uncertainty Expanded uncertainty of the reference material,
+#'   at the same coverage level as the uncertainty calculated with \code{k}.
+#'   Supply a non-negative scalar, a numeric vector with one value per row or
+#'   level, or the name of a numeric column in \code{data}.
+#' @param level Optional name of the reference-material level column. When
+#'   omitted, all rows are treated as one level.
+#' @param k Positive coverage factor used to expand the standard uncertainty of
+#'   the measured mean. The standard's example uses \code{k = 2}.
+#'
+#' @return An object of class \code{"reference_bias"}. Its \code{result}
+#'   component contains the sample size, mean, standard deviation, uncertainty,
+#'   bias, relative bias, and interval for each reference-material level.
+#'
+#' @references YY/T 1789.2-2021, Section 5.3 and Appendix A.
+#' @examples
+#' reference_data <- data.frame(
+#'   level = rep(c("low", "high"), each = 6),
+#'   result = c(9.8, 10.1, 10.0, 9.9, 10.2, 10.0,
+#'              19.7, 20.1, 20.0, 19.9, 20.2, 20.1)
+#' )
+#' bias_result <- reference_bias(
+#'   reference_data, result = "result",
+#'   reference = c(10, 20),
+#'   reference_uncertainty = c(0.2, 0.3),
+#'   level = "level"
+#' )
+#' bias_result$result
+#' @export
+reference_bias <- function(data, result, reference, reference_uncertainty,
+                           level = NULL, k = 2) {
+  if (!is.data.frame(data))
+    stop("'data' must be a data frame.", call. = FALSE)
+  if (!is.character(result) || length(result) != 1L || !nzchar(result))
+    stop("'result' must be a single column name.", call. = FALSE)
+  if (!result %in% names(data))
+    stop("Column '", result, "' not found in 'data'.", call. = FALSE)
+  if (!is.numeric(data[[result]]))
+    stop("Column '", result, "' must be numeric.", call. = FALSE)
+  if (nrow(data) == 0L)
+    stop("'data' must contain at least one row.", call. = FALSE)
+  if (!is.numeric(k) || length(k) != 1L || !is.finite(k) || k <= 0)
+    stop("'k' must be a single positive finite number.", call. = FALSE)
+
+  if (is.null(level)) {
+    level_values <- rep("Overall", nrow(data))
+    level_name <- NULL
+  } else {
+    if (!is.character(level) || length(level) != 1L || !nzchar(level))
+      stop("'level' must be NULL or a single column name.", call. = FALSE)
+    if (!level %in% names(data))
+      stop("Column '", level, "' not found in 'data'.", call. = FALSE)
+    if (anyNA(data[[level]]))
+      stop("Column '", level, "' must not contain missing values.", call. = FALSE)
+    level_values <- as.character(data[[level]])
+    level_name <- level
+  }
+  level_order <- unique(level_values)
+
+  .resolve_input <- function(expr, value, argument, nonnegative = FALSE) {
+    expr_name <- if (is.symbol(expr)) as.character(expr) else NULL
+    if (!is.null(expr_name) && expr_name %in% names(data)) {
+      value <- data[[expr_name]]
+    } else {
+      value <- force(value)
+      if (is.character(value) && length(value) == 1L && value %in% names(data))
+        value <- data[[value]]
+    }
+    if (!is.numeric(value))
+      stop("'", argument, "' must be numeric or name a numeric column.",
+           call. = FALSE)
+    if (length(value) == 1L) {
+      value <- rep(value, nrow(data))
+    } else if (length(value) == length(level_order)) {
+      value <- value[match(level_values, level_order)]
+    } else if (length(value) != nrow(data)) {
+      stop("'", argument, "' must have length 1, the number of levels, or the number of rows.",
+           call. = FALSE)
+    }
+    if (any(!is.finite(value)))
+      stop("'", argument, "' must contain only finite values.", call. = FALSE)
+    if (nonnegative && any(value < 0))
+      stop("'", argument, "' must not contain negative values.", call. = FALSE)
+    value
+  }
+
+  reference_values <- .resolve_input(
+    substitute(reference), reference, "reference")
+  uncertainty_values <- .resolve_input(
+    substitute(reference_uncertainty), reference_uncertainty,
+    "reference_uncertainty", nonnegative = TRUE)
+
+  measured <- data[[result]]
+  valid <- is.finite(measured)
+  rows <- lapply(level_order, function(current_level) {
+    in_level <- level_values == current_level
+    ref <- unique(reference_values[in_level])
+    ref_u <- unique(uncertainty_values[in_level])
+    if (length(ref) != 1L)
+      stop("'reference' must be constant within level '", current_level, "'.",
+           call. = FALSE)
+    if (length(ref_u) != 1L)
+      stop("'reference_uncertainty' must be constant within level '",
+           current_level, "'.", call. = FALSE)
+
+    y <- measured[in_level & valid]
+    n <- length(y)
+    if (n < 2L)
+      stop("Level '", current_level,
+           "' must contain at least two finite measurement results.",
+           call. = FALSE)
+    measured_mean <- mean(y)
+    measured_sd <- stats::sd(y)
+    standard_u <- measured_sd / sqrt(n)
+    expanded_u <- k * standard_u
+    bias <- measured_mean - ref
+    half_width <- sqrt(expanded_u^2 + ref_u^2)
+
+    data.frame(
+      level = current_level,
+      n_total = sum(in_level),
+      n = n,
+      excluded = sum(in_level & !valid),
+      mean = measured_mean,
+      sd = measured_sd,
+      standard_uncertainty = standard_u,
+      expanded_uncertainty = expanded_u,
+      reference = ref,
+      reference_uncertainty = ref_u,
+      bias = bias,
+      relative_bias = if (ref == 0) NA_real_ else 100 * bias / ref,
+      interval_half_width = half_width,
+      lower = bias - half_width,
+      upper = bias + half_width,
+      stringsAsFactors = FALSE
+    )
+  })
+
+  out <- list(
+    call = match.call(),
+    data_name = deparse(substitute(data)),
+    result_name = result,
+    level_name = level_name,
+    k = k,
+    n_total = nrow(data),
+    n = sum(valid),
+    excluded = sum(!valid),
+    result = do.call(rbind, rows)
+  )
+  rownames(out$result) <- NULL
+  class(out) <- "reference_bias"
+  out
+}
+
+
+#' Print reference-material bias results
+#'
+#' @param x A \code{reference_bias} object.
+#' @param ... Reserved arguments.
+#'
+#' @return \code{x}, invisibly.
+#' @examples
+#' d <- data.frame(result = c(9.8, 10.0, 10.1, 9.9, 10.2, 10.0))
+#' print(reference_bias(d, "result", reference = 10,
+#'                      reference_uncertainty = 0.2))
+#' @export
+print.reference_bias <- function(x, ...) {
+  if (!inherits(x, "reference_bias"))
+    stop("'x' must be a reference_bias object.", call. = FALSE)
+
+  measurement_table <- x$result[c(
+    "level", "n", "mean", "sd", "reference", "reference_uncertainty",
+    "standard_uncertainty", "expanded_uncertainty"
+  )]
+  names(measurement_table) <- c(
+    "Level", "n", "Mean", "SD", "Reference", "U_ref", "u_X", "U_X"
+  )
+  bias_table <- x$result[c(
+    "level", "bias", "relative_bias", "interval_half_width", "lower", "upper"
+  )]
+  names(bias_table) <- c(
+    "Level", "Bias", "Bias (%)", "Interval half-width", "Lower", "Upper"
+  )
+
+  cat("\nReference Material Bias\n")
+  cat("  Standard: YY/T 1789.2-2021, Section 5.3\n")
+  cat(sprintf("  Data:     %s\n", x$data_name))
+  cat(sprintf("  Result:   %s\n", x$result_name))
+  cat(sprintf("  Levels:   %d\n", nrow(x$result)))
+  cat(sprintf("  Records:  %d valid, %d excluded\n", x$n, x$excluded))
+  cat(sprintf("  Coverage factor: k = %s\n\n",
+              format(x$k, digits = 6L, trim = TRUE)))
+  cat("  Measurement and uncertainty\n")
+  .print_kv_rows(measurement_table, list(
+    "Measurement summary" = c(
+      "n" = "n", "Mean" = "Mean", "SD" = "SD", "Reference" = "Reference"),
+    "Uncertainty" = c("U_ref" = "U_ref", "u_X" = "u_X", "U_X" = "U_X")
+  ), row_title = c("Level" = "Level"))
+  cat("\n  Bias interval\n")
+  .print_kv_rows(bias_table, list(
+    "Bias estimate" = c("Bias" = "Bias", "Bias (%)" = "Bias (%)"),
+    "Bias interval" = c(
+      "Interval half-width" = "Interval half-width", "Lower" = "Lower",
+      "Upper" = "Upper")
+  ), row_title = c("Level" = "Level"))
+  cat("\n  Interval: Bias +/- sqrt(U_X^2 + U_ref^2)\n")
 
   invisible(x)
 }

@@ -157,28 +157,6 @@ qc_chart <- function(data, value, rules = "1-2s,1-3s,2-2s,R-4s,4-1s,10x",
     result
   }
 
-  .format_index_list <- function(idx) {
-    if (length(idx) == 0L) return("")
-    idx <- sort(unique(as.integer(idx)))
-    n <- length(idx)
-    if (n == 1L) return(as.character(idx))
-    parts <- character(0L)
-    start <- idx[1L]
-    end   <- idx[1L]
-
-    for (i in 2L:n) {
-      if (idx[i] == end + 1L) {
-        end <- idx[i]
-      } else {
-        parts <- c(parts, if (start == end) as.character(start) else paste0(start, "-", end))
-        start <- idx[i]
-        end   <- idx[i]
-      }
-    }
-    parts <- c(parts, if (start == end) as.character(start) else paste0(start, "-", end))
-    paste(parts, collapse = ", ")
-  }
-
   # Input validation
   if (!is.data.frame(data))
     stop("'data' must be a data frame.", call. = FALSE)
@@ -293,7 +271,11 @@ qc_chart <- function(data, value, rules = "1-2s,1-3s,2-2s,R-4s,4-1s,10x",
   ), class = "qc_chart")
 }
 
-
+#' Print a Levey-Jennings QC chart analysis
+#'
+#' @param x A \code{qc_chart} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly.
 #' @export
 print.qc_chart <- function(x, ...) {
   .format_num <- function(v) formatC(v, format = "f", digits = 4L)
@@ -347,10 +329,19 @@ print.qc_chart <- function(x, ...) {
 }
 
 
+#' Plot a Levey-Jennings QC chart
+#'
+#' @param x A \code{qc_chart} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly; the chart is drawn as a side
+#'   effect.
 #' @importFrom ggplot2 ggplot aes geom_hline geom_line geom_point labs
 #'   theme_bw theme element_text scale_color_manual facet_wrap element_rect
 #' @importFrom ggrepel geom_text_repel
-#'
+#' @examples
+#' set.seed(42)
+#' d <- data.frame(value = rnorm(30, 100, 5), run = 1:30)
+#' plot(qc_chart(d, "value", run = "run"))
 #' @export
 plot.qc_chart <- function(x, ...) {
   sev_colors <- c("warning" = "#E67E22",
@@ -534,7 +525,12 @@ youden_plot <- function(data, sample1, sample2,
   ), class = "youden_plot")
 }
 
-
+#'
+#' Print a Youden plot analysis
+#'
+#' @param x A \code{youden_plot} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly.
 #' @export
 print.youden_plot <- function(x, ...) {
   .format_num <- function(v) formatC(v, format = "f", digits = 4L)
@@ -561,10 +557,19 @@ print.youden_plot <- function(x, ...) {
   invisible(x)
 }
 
+#' Plot a Youden analysis
+#'
+#' @param x A \code{youden_plot} object.
+#' @param ... Reserved for the S3 generic.
+#' @return The unchanged \code{x}, invisibly; the plot is drawn as a side
+#'   effect.
 #' @importFrom ggplot2 ggplot aes geom_abline annotate geom_vline
 #'   geom_hline geom_point scale_color_manual labs coord_equal
 #'   theme_bw theme element_text
-#'
+#' @examples
+#' set.seed(42)
+#' d <- data.frame(m1 = rnorm(30, 100, 5), m2 = rnorm(30, 98, 5))
+#' plot(youden_plot(d, "m1", "m2"))
 #' @export
 plot.youden_plot <- function(x, ...) {
   p <- ggplot2::ggplot(x$plot_data, ggplot2::aes(x = .data$x, y = .data$y)) +

@@ -4,23 +4,30 @@
 \alias{variance.precision}
 \title{S3 variance component estimation method}
 \usage{
-\method{variance}{precision}(x, digits = 4, ...)
+\method{variance}{precision}(x, digits = 4, method = c("auto", "anova", "reml"), ...)
 }
 \arguments{
 \item{x}{\code{precision} object}
 
 \item{digits}{Number of decimal places, default \code{4}}
 
-\item{...}{Additional arguments passed to \code{VCA::anovaVCA()} (e.g. \code{NegVC}, \code{conf.level})}
+\item{method}{Estimation method: \code{"auto"} (default) chooses per sample
+group \code{anovaVCA} when the design is balanced and \code{remlVCA}
+otherwise, using \code{VCA::isBalanced()} (VCA's own balancedness
+criterion); \code{"anova"} forces ANOVA, \code{"reml"} forces REML.}
+
+\item{...}{Additional arguments passed to \code{VCA::anovaVCA()} /
+\code{VCA::remlVCA()} (e.g. \code{NegVC}, \code{conf.level})}
 }
 \value{
 Updated \code{precision} object, \code{$results} contains per-sample VCA results,
 \code{$vc} is the summary variance component table
 }
 \description{
-For each sample, run \code{VCA::anovaVCA()} to estimate variance components,
-compute standard deviation (SD), coefficient of variation (CV\%), and their
-percentage of total variance. Results are stored in the \code{$results} and \code{$vc} slots.
+For each sample, run VCA (\code{VCA::anovaVCA} for balanced designs / ANOVA,
+or \code{VCA::remlVCA} for REML) to estimate variance components, compute SD,
+CV\%, and their percentage of total variance. Results are stored in the
+\code{$results} and \code{$vc} slots.
 }
 \examples{
   data(VCAdata1, package = "VCA")

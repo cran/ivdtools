@@ -6,8 +6,8 @@
 #' @importFrom stats sd median quantile qnorm glm predict
 #'   coef as.formula setNames
 #' @importFrom utils capture.output
-#' @importFrom ggplot2 ggplot aes geom_abline geom_line geom_point
-#'   geom_ribbon geom_text labs coord_equal theme_bw theme
+#' @importFrom ggplot2 ggplot aes geom_abline geom_line geom_step geom_vline
+#'   geom_point geom_ribbon geom_text labs coord_equal theme_bw theme
 #'   element_text margin
 #' @noRd
 NULL
@@ -23,11 +23,11 @@ NULL
 .roc_curve <- function(values, truth, direction = c("geq", "leq")) {
   direction <- match.arg(direction)
 
-  # Sort unique values as cutoff candidates
-  cutoff_candidates <- sort(unique(values), decreasing = (direction == "geq"))
-
-  # Add -Inf and Inf sentinel values so the curve goes from (1,1) to (0,0)
-  cutoff_candidates <- unique(c(-Inf, cutoff_candidates, Inf))
+  # Include both sentinel cutoffs in the same ordering as finite candidates.
+  # In ROC coordinates (FPR, sensitivity), this traverses from (0, 0) to
+  # (1, 1): Inf -> finite -> -Inf for "geq", and the reverse for "leq".
+  cutoff_candidates <- sort(unique(c(-Inf, values, Inf)),
+                            decreasing = (direction == "geq"))
 
   # Compute diagnostic metrics for each cutoff (inlined from .roc_at_cutoff)
   results <- lapply(cutoff_candidates, function(c) {
@@ -63,6 +63,55 @@ NULL
       accuracy    = r$accuracy
     )
   }))
+}
+
+# Select finite Youden/corner optima from a cutoff table.
+# Sentinel cutoffs are retained for complete ROC curves but are not useful
+# reported decision thresholds.
+.roc_optimal_indices <- function(curve_df) {
+  finite <- which(is.finite(curve_df$cutoff))
+  if (!length(finite)) return(list(youden = NA_integer_, corner = NA_integer_))
+  finite_youden <- finite[is.finite(curve_df$youden[finite])]
+  youden <- if (length(finite_youden))
+    finite_youden[which.max(curve_df$youden[finite_youden])] else NA_integer_
+  distance <- sqrt((1 - curve_df$sensitivity)^2 +
+                     (1 - curve_df$specificity)^2)
+  finite_corner <- finite[is.finite(distance[finite])]
+  corner <- if (length(finite_corner))
+    finite_corner[which.min(distance[finite_corner])] else NA_integer_
+  list(youden = youden, corner = corner)
+}
+
+# Return one row per distinct selected cutoff and combine method labels when
+# Youden and corner select the same threshold.
+.roc_cutpoint_rows <- function(cutoff_table, column,
+                               cutpoint = c("Youden", "Corner", "all")) {
+  cutpoint <- match.arg(cutpoint)
+  ct <- cutoff_table[cutoff_table$column == column, , drop = FALSE]
+  if (!nrow(ct)) return(data.frame())
+  idx <- .roc_optimal_indices(ct)
+  methods <- switch(cutpoint, Youden = "Youden", Corner = "Corner",
+                    all = c("Youden", "Corner"))
+  rows <- lapply(methods, function(method) {
+    i <- if (method == "Youden") idx$youden else idx$corner
+    if (is.na(i)) return(NULL)
+    out <- ct[i, , drop = FALSE]
+    out$method <- method
+    out
+  })
+  rows <- Filter(Negate(is.null), rows)
+  if (!length(rows)) return(data.frame())
+  out <- do.call(rbind, rows)
+  if (anyDuplicated(out$cutoff)) {
+    split_rows <- split(seq_len(nrow(out)), out$cutoff)
+    out <- do.call(rbind, lapply(split_rows, function(i) {
+      z <- out[i[1L], , drop = FALSE]
+      z$method <- paste(unique(out$method[i]), collapse = " / ")
+      z
+    }))
+  }
+  rownames(out) <- NULL
+  out
 }
 
 # Trapezoidal AUC
@@ -109,6 +158,133 @@ NULL
   se <- sqrt((auc * (1 - auc) + (n_pos - 1) * (q1 - auc^2) + (n_neg - 1) * (q2 - auc^2)) /
                (n_pos * n_neg))
   se
+}
+
+# EP24-A2 Table 5 / Hanley-McNeil (1983) conversion from the average
+# within-group rating correlation and average AUC to the correlation between
+# two paired AUC estimates. Rows cover 0.02 to 0.90; columns cover 0.700 to
+# 0.975. Linear interpolation avoids discontinuities from manual rounding.
+.ep24_auc_correlation_table <- matrix(c(
+  .02,.02,.02,.02,.02,.02,.02,.02,.01,.01,.01,.01,
+  .04,.04,.03,.03,.03,.03,.03,.03,.03,.02,.02,.02,
+  .05,.05,.05,.05,.05,.05,.05,.04,.04,.04,.03,.02,
+  .07,.07,.07,.07,.07,.06,.06,.06,.06,.05,.04,.03,
+  .09,.09,.09,.09,.08,.08,.08,.07,.07,.06,.06,.04,
+  .11,.11,.11,.10,.10,.10,.09,.09,.08,.08,.07,.05,
+  .13,.12,.12,.12,.12,.11,.11,.11,.10,.09,.08,.06,
+  .14,.14,.14,.14,.13,.13,.13,.12,.11,.11,.09,.07,
+  .16,.16,.16,.16,.15,.15,.14,.14,.13,.12,.11,.09,
+  .18,.18,.18,.17,.17,.17,.16,.15,.15,.14,.12,.10,
+  .20,.20,.19,.19,.19,.18,.18,.17,.16,.15,.14,.11,
+  .22,.22,.21,.21,.21,.20,.19,.19,.18,.17,.15,.12,
+  .24,.23,.23,.23,.22,.22,.21,.20,.19,.18,.16,.13,
+  .26,.25,.25,.25,.24,.24,.23,.22,.21,.20,.18,.15,
+  .27,.27,.27,.26,.26,.25,.25,.24,.23,.21,.19,.16,
+  .29,.29,.29,.28,.28,.27,.26,.26,.24,.23,.21,.18,
+  .31,.31,.31,.30,.30,.29,.28,.27,.26,.25,.23,.19,
+  .33,.33,.32,.32,.31,.31,.30,.29,.28,.26,.24,.21,
+  .35,.35,.34,.34,.33,.33,.32,.31,.30,.28,.26,.22,
+  .37,.37,.36,.36,.35,.35,.34,.33,.32,.30,.28,.24,
+  .39,.39,.38,.38,.37,.36,.36,.35,.33,.32,.29,.25,
+  .41,.40,.40,.40,.39,.38,.38,.37,.35,.34,.31,.27,
+  .43,.42,.42,.42,.41,.40,.39,.38,.37,.35,.33,.29,
+  .45,.44,.44,.43,.43,.42,.41,.40,.39,.37,.35,.30,
+  .47,.46,.46,.45,.45,.44,.43,.42,.41,.39,.37,.32,
+  .49,.48,.48,.47,.47,.46,.45,.44,.43,.41,.39,.34,
+  .51,.50,.50,.49,.49,.48,.47,.46,.45,.43,.41,.36,
+  .53,.52,.52,.51,.51,.50,.49,.48,.47,.45,.43,.38,
+  .55,.54,.54,.53,.53,.52,.51,.50,.49,.47,.45,.40,
+  .57,.56,.56,.55,.55,.54,.53,.52,.51,.49,.47,.42,
+  .59,.58,.58,.57,.57,.56,.55,.54,.53,.51,.49,.45,
+  .61,.60,.60,.59,.59,.58,.58,.57,.55,.54,.51,.47,
+  .63,.62,.62,.62,.61,.60,.60,.59,.57,.56,.53,.49,
+  .65,.64,.64,.64,.63,.62,.62,.61,.60,.58,.56,.51,
+  .67,.66,.66,.66,.65,.65,.64,.63,.62,.60,.58,.54,
+  .69,.69,.68,.68,.67,.67,.66,.65,.64,.63,.60,.56,
+  .71,.71,.70,.70,.69,.69,.68,.67,.66,.65,.63,.59,
+  .73,.73,.72,.72,.72,.71,.71,.70,.69,.67,.65,.61,
+  .75,.75,.75,.74,.74,.73,.73,.72,.71,.70,.68,.64,
+  .77,.77,.77,.76,.76,.76,.75,.74,.73,.72,.70,.67,
+  .79,.79,.79,.79,.78,.78,.77,.77,.76,.75,.73,.70,
+  .82,.81,.81,.81,.81,.80,.80,.79,.78,.77,.76,.73,
+  .84,.84,.83,.83,.83,.82,.82,.81,.81,.80,.78,.75,
+  .86,.86,.86,.85,.85,.85,.84,.84,.83,.82,.81,.79,
+  .88,.88,.88,.88,.87,.87,.87,.86,.86,.85,.84,.82
+), nrow = 45L, byrow = TRUE,
+dimnames = list(sprintf("%.2f", seq(.02, .90, .02)),
+                sprintf("%.3f", seq(.700, .975, .025))))
+
+.ep24_auc_correlation <- function(rating_correlation, average_auc) {
+  row_grid <- seq(.02, .90, .02)
+  col_grid <- seq(.700, .975, .025)
+  used_rating <- min(max(rating_correlation, min(row_grid)), max(row_grid))
+  used_auc <- min(max(average_auc, min(col_grid)), max(col_grid))
+  by_row <- apply(.ep24_auc_correlation_table, 1L, function(values) {
+    stats::approx(col_grid, values, xout = used_auc, rule = 2)$y
+  })
+  value <- stats::approx(row_grid, by_row, xout = used_rating, rule = 2)$y
+  list(
+    value = unname(value),
+    rating_correlation = used_rating,
+    average_auc = used_auc,
+    clamped = !isTRUE(all.equal(used_rating, rating_correlation)) ||
+      !isTRUE(all.equal(used_auc, average_auc))
+  )
+}
+
+.roc_curve_source <- function(x, name) {
+  marker_match <- name %in% x$cols
+  model_match <- name %in% names(x$mlr_results)
+  if (!marker_match && !model_match)
+    stop("ROC curve '", name, "' was not found.", call. = FALSE)
+  if (marker_match && model_match)
+    stop("ROC curve name '", name, "' is ambiguous between a marker and an ",
+         "MLR model. Rename the MLR model.", call. = FALSE)
+  if (marker_match) "marker" else "model"
+}
+
+.roc_comparison_entry <- function(x, name) {
+  source <- .roc_curve_source(x, name)
+  if (source == "marker") {
+    entry <- x$auc_list[[name]]
+    if (is.null(entry))
+      stop("ROC marker curve '", name, "' has no AUC result. Run auc() for ",
+           "this marker before comparison.", call. = FALSE)
+    direction <- entry$direction %||% "geq"
+    score <- x$cols_values[[name]]
+    if (direction == "leq") score <- -score
+    return(list(name = name, source = "marker", score = score,
+                auc = entry$auc, se = entry$auc_se,
+                direction = direction))
+  }
+  entry <- x$mlr_results[[name]]
+  list(name = name, source = "model", score = entry$predicted,
+       auc = entry$auc, se = entry$auc_se, direction = "geq")
+}
+
+.delong_components <- function(scores, truth) {
+  positive <- truth == 1L
+  m <- sum(positive); n <- sum(!positive)
+  v10 <- vapply(scores, function(score) {
+    comparison <- outer(score[positive], score[!positive], function(a, b) {
+      (a > b) + 0.5 * (a == b)
+    })
+    rowMeans(comparison)
+  }, numeric(m))
+  v01 <- vapply(scores, function(score) {
+    comparison <- outer(score[positive], score[!positive], function(a, b) {
+      (a > b) + 0.5 * (a == b)
+    })
+    colMeans(comparison)
+  }, numeric(n))
+  if (is.null(dim(v10))) v10 <- matrix(v10, ncol = length(scores))
+  if (is.null(dim(v01))) v01 <- matrix(v01, ncol = length(scores))
+  list(
+    auc = colMeans(v10),
+    covariance = stats::cov(v10) / m + stats::cov(v01) / n,
+    v10 = v10,
+    v01 = v01
+  )
 }
 
 # Convert reference column to binary 0/1
@@ -214,6 +390,8 @@ continuous_to_binary <- function(data, cols, cutoff) {
     cutoff <- rep(cutoff, length(cols))
   if (length(cutoff) != length(cols))
     stop("Length of 'cutoff' must be 1 or equal to length of 'cols'.", call. = FALSE)
+  if (anyNA(cutoff) || any(!is.finite(cutoff)))
+    stop("'cutoff' must contain only finite values.", call. = FALSE)
 
   for (i in seq_along(cols)) {
     col <- cols[i]
@@ -326,6 +504,9 @@ roc <- function(data, cols, reference, id = NULL, positive = NULL) {
   # Count positive and negative samples
   n_pos <- sum(ref_binary_cc == 1)
   n_neg <- sum(ref_binary_cc == 0)
+  if (n_pos < 1L || n_neg < 1L)
+    stop("Reference must contain at least one positive and one negative complete case.",
+         call. = FALSE)
 
   cols_values <- list()
   col_direction <- list()
@@ -371,6 +552,7 @@ roc <- function(data, cols, reference, id = NULL, positive = NULL) {
     n_dup       = n_dup,
     var_names   = list(cols = cols, reference = reference),
     ref_type    = ref_type,
+    reference_message = ref_msg,
     dup_ids     = dup_ids,
     miss_ids    = list(cols = miss_ids_cols, reference = miss_info[[reference]]$miss_rows)
   )
@@ -395,6 +577,7 @@ roc <- function(data, cols, reference, id = NULL, positive = NULL) {
     describe           = NULL,
     auc_list           = list(),
     auc_table          = NULL,
+    auc_comparisons    = list(),
     cutoff_table       = NULL,
     mlr_results        = list()
   )
@@ -417,7 +600,7 @@ print.roc <- function(x, ...) {
     data_class = class(x$data)[1L], n = x$n, n_total = x$n_total,
     n_miss = x$n_total - x$n, n_pos = x$n_pos, n_neg = x$n_neg,
     n_dup = 0L, var_names = list(cols = x$cols, reference = x$reference_name),
-    ref_type = "binary", dup_ids = integer(0),
+    ref_type = "binary", reference_message = NULL, dup_ids = integer(0),
     miss_ids = list(cols = list(), reference = integer(0))
   )
 
@@ -428,6 +611,8 @@ print.roc <- function(x, ...) {
   if (p$n_miss > 0)
     cat(sprintf("  Missing/excluded:  %d\n", p$n_miss))
   cat(sprintf("  Reference:         %s (%s)\n", p$var_names$reference, p$ref_type))
+  if (!is.null(p$reference_message))
+    cat(sprintf("  Reference coding:  %s\n", p$reference_message))
   cat(sprintf("  Positive / Neg:    %d / %d\n", p$n_pos, p$n_neg))
   cat(sprintf("  Evaluation cols:   %d  (%s)\n",
               length(p$var_names$cols), paste(p$var_names$cols, collapse = ", ")))
@@ -457,12 +642,15 @@ print.roc <- function(x, ...) {
   slots_desc <- list(
     describe  = "Describe",
     auc       = "AUC",
+    auc_compare = "Paired AUC comparison",
     cutoff    = "Cutoff",
     mlr       = "MLR"
   )
   for (nm in names(slots_desc)) {
     if (nm == "auc") {
       val <- length(x$auc_list) > 0
+    } else if (nm == "auc_compare") {
+      val <- length(x$auc_comparisons) > 0
     } else if (nm == "mlr") {
       val <- length(x$mlr_results) > 0
     } else {
@@ -489,6 +677,44 @@ print.roc_auc_table <- function(x, ...) {
     cat(sprintf("  %-15s %8s  [%s, %s]  %8s\n",
                 x$Column[i], x$AUC[i], x$CI_lower[i], x$CI_upper[i], x$Direction[i]))
   }
+  cat("\n")
+  invisible(x)
+}
+
+#' Print a paired AUC comparison
+#'
+#' @param x A `roc_auc_comparison` object.
+#' @param ... Additional arguments (currently unused).
+#'
+#' @return The input object, invisibly.
+#' @export
+print.roc_auc_comparison <- function(x, ...) {
+  cat("\nPaired AUC Comparison\n")
+  cat(sprintf("  Curves: %s - %s\n", x$curve1, x$curve2))
+  cat(sprintf("  Method: %s\n", x$method_label))
+  cat(sprintf("  Subjects: %d (positive = %d, negative = %d)\n",
+              x$n, x$n_pos, x$n_neg))
+  cat(sprintf("  AUC %s: %.6f\n", x$curve1, x$auc1))
+  cat(sprintf("  AUC %s: %.6f\n", x$curve2, x$auc2))
+  cat(sprintf("  Difference: %.6f\n", x$difference))
+  cat(sprintf("  SE difference: %.6f\n", x$se))
+  cat(sprintf("  %.1f%% CI: [%.6f, %.6f]\n",
+              100 * x$conf.level, x$conf.int[1L], x$conf.int[2L]))
+  cat(sprintf("  z = %.6f\n", x$statistic))
+  cat(sprintf("  p-value: %s\n", format.pval(x$p.value, digits = 6)))
+  if (identical(x$method, "ep24")) {
+    cat(sprintf("  Mean within-group rating correlation: %.6f\n",
+                x$rating_correlation[["average"]]))
+    cat(sprintf("  EP24 area correlation: %.6f\n",
+                x$area_correlation))
+    if (isTRUE(x$lookup$clamped))
+      cat(sprintf("  Table lookup used bounded coordinates: correlation %.4f, AUC %.4f\n",
+                  x$lookup$rating_correlation, x$lookup$average_auc))
+  }
+  if (isTRUE(x$apparent_model_comparison))
+    cat("  Note: fitted training probabilities are treated as fixed scores;\n",
+        "        model optimism and fitting uncertainty are not corrected.\n",
+        sep = "")
   cat("\n")
   invisible(x)
 }
@@ -837,6 +1063,166 @@ auc.roc <- function(x, cols = NULL, ...) {
   invisible(x)
 }
 
+#' Compare two paired ROC AUCs
+#'
+#' Compare two ROC curves evaluated on the common complete cases stored in a
+#' single [roc()] object. A curve can be a marker previously processed by
+#' [auc()] or a named multivariate model produced by [mlr()].
+#'
+#' `method = "ep24"` implements the paired Hanley--McNeil approximation in
+#' CLSI EP24-A2. It combines the two single-curve Hanley--McNeil standard
+#' errors with the correlation between the paired AUCs. The latter is obtained
+#' by linear interpolation of EP24-A2 Table 5 from the average within-group
+#' score correlation and average AUC. Coordinates outside the published table
+#' are bounded to its range and recorded in the result.
+#'
+#' `method = "delong"` uses the nonparametric DeLong covariance estimator and
+#' handles ties with half credit. Both methods test the two-sided null
+#' hypothesis that the AUC difference is zero.
+#'
+#' @param x A `roc` object.
+#' @param curves Character vector naming exactly two marker or MLR curves. The
+#'   reported difference is `curves[1] - curves[2]`.
+#' @param method Paired comparison method: `"ep24"` (default) or `"delong"`.
+#' @param conf.level Confidence level for the normal-approximation interval.
+#' @param rating_method Correlation method for EP24 paired scores: `"pearson"`
+#'   for interval-scale laboratory results (default) or `"kendall"` for
+#'   ordinal ratings. Ignored for DeLong.
+#' @param name Optional unique name for storing the comparison. By default it
+#'   is generated from the two curve names and method.
+#' @param ... Additional arguments (currently unused).
+#'
+#' @return The updated `roc` object, invisibly. The comparison is stored in
+#'   `x$auc_comparisons[[name]]` as a `roc_auc_comparison` object.
+#'
+#' @examples
+#' obj <- roc(ivd_roc_example, c("x1", "x2"), "ref")
+#' obj <- auc(obj)
+#' obj <- auc_compare(obj, c("x1", "x2"), method = "ep24")
+#' obj$auc_comparisons[[1L]]
+#'
+#' obj <- mlr(obj, name = "combined")
+#' obj <- auc_compare(obj, c("x1", "combined"), method = "delong")
+#' @export
+auc_compare.roc <- function(x, curves, method = c("ep24", "delong"),
+                            conf.level = 0.95,
+                            rating_method = c("pearson", "kendall"),
+                            name = NULL, ...) {
+  if (!inherits(x, "roc"))
+    stop("Input must be a 'roc' object.", call. = FALSE)
+  if (!is.character(curves) || length(curves) != 2L || anyNA(curves) ||
+      any(!nzchar(curves)) || curves[1L] == curves[2L])
+    stop("'curves' must contain two distinct non-empty curve names.",
+         call. = FALSE)
+  method <- match.arg(method)
+  rating_method <- match.arg(rating_method)
+  if (!is.numeric(conf.level) || length(conf.level) != 1L ||
+      !is.finite(conf.level) || conf.level <= 0 || conf.level >= 1)
+    stop("'conf.level' must be a single number in (0, 1).", call. = FALSE)
+  if (x$n_pos < 2L || x$n_neg < 2L)
+    stop("Paired AUC comparison requires at least two positive and two ",
+         "negative subjects.", call. = FALSE)
+
+  entries <- lapply(curves, function(curve) .roc_comparison_entry(x, curve))
+  names(entries) <- curves
+  truth <- x$reference_binary
+  scores <- lapply(entries, `[[`, "score")
+  if (any(vapply(scores, length, integer(1)) != length(truth)))
+    stop("Compared curves do not contain the same subjects.", call. = FALSE)
+
+  rating <- lookup <- covariance <- NULL
+  if (method == "ep24") {
+    auc_values <- vapply(entries, `[[`, numeric(1), "auc")
+    auc_se <- vapply(entries, `[[`, numeric(1), "se")
+    if (any(!is.finite(auc_se)))
+      stop("EP24 comparison requires finite single-curve Hanley-McNeil ",
+           "standard errors; perfect AUCs are not supported.", call. = FALSE)
+    group_correlation <- function(group) {
+      suppressWarnings(stats::cor(scores[[1L]][group], scores[[2L]][group],
+                                  method = rating_method))
+    }
+    r_neg <- group_correlation(truth == 0L)
+    r_pos <- group_correlation(truth == 1L)
+    if (!is.finite(r_neg) || !is.finite(r_pos))
+      stop("Within-group score correlations could not be estimated.",
+           call. = FALSE)
+    rating <- c(negative = r_neg, positive = r_pos,
+                average = mean(c(r_neg, r_pos)))
+    lookup <- .ep24_auc_correlation(rating[["average"]], mean(auc_values))
+    area_correlation <- lookup$value
+    variance <- auc_se[1L]^2 + auc_se[2L]^2 -
+      2 * area_correlation * auc_se[1L] * auc_se[2L]
+    method_label <- "EP24-A2 Hanley-McNeil paired approximation"
+  } else {
+    delong <- .delong_components(scores, truth)
+    auc_values <- delong$auc
+    covariance <- delong$covariance
+    auc_se <- sqrt(diag(covariance))
+    contrast <- c(1, -1)
+    variance <- drop(t(contrast) %*% covariance %*% contrast)
+    area_correlation <- covariance[1L, 2L] /
+      sqrt(covariance[1L, 1L] * covariance[2L, 2L])
+    method_label <- "DeLong nonparametric paired covariance"
+  }
+  if (!is.finite(variance) || variance <= 0)
+    stop("The estimated variance of the paired AUC difference is not ",
+         "positive.", call. = FALSE)
+
+  difference <- unname(auc_values[1L] - auc_values[2L])
+  se <- unname(sqrt(variance))
+  statistic <- difference / se
+  p_value <- 2 * stats::pnorm(-abs(statistic))
+  critical <- stats::qnorm(1 - (1 - conf.level) / 2)
+  conf_int <- difference + c(-1, 1) * critical * se
+
+  if (is.null(name)) {
+    name <- paste(curves[1L], "vs", curves[2L], method, sep = "_")
+  } else if (!is.character(name) || length(name) != 1L || is.na(name) ||
+             !nzchar(name)) {
+    stop("'name' must be NULL or one non-empty character string.",
+         call. = FALSE)
+  }
+  comparisons <- x$auc_comparisons %||% list()
+  if (name %in% names(comparisons))
+    stop("AUC comparison '", name, "' already exists; use a different name.",
+         call. = FALSE)
+
+  result <- structure(list(
+    name = name,
+    curves = curves,
+    curve1 = curves[1L],
+    curve2 = curves[2L],
+    sources = vapply(entries, `[[`, character(1), "source"),
+    directions = vapply(entries, `[[`, character(1), "direction"),
+    method = method,
+    method_label = method_label,
+    rating_method = if (method == "ep24") rating_method else NULL,
+    n = x$n,
+    n_pos = x$n_pos,
+    n_neg = x$n_neg,
+    auc1 = unname(auc_values[1L]),
+    auc2 = unname(auc_values[2L]),
+    auc_se = setNames(unname(auc_se), curves),
+    difference = difference,
+    se = se,
+    conf.level = conf.level,
+    conf.int = setNames(conf_int, c("lower", "upper")),
+    statistic = unname(statistic),
+    p.value = unname(p_value),
+    rating_correlation = rating,
+    area_correlation = unname(area_correlation),
+    lookup = lookup,
+    covariance = covariance,
+    apparent_model_comparison = any(vapply(entries, `[[`, character(1),
+                                             "source") == "model")
+  ), class = "roc_auc_comparison")
+
+  comparisons[[name]] <- result
+  x$auc_comparisons <- comparisons
+  print(result)
+  invisible(x)
+}
+
 #' Optimal Cutoff Analysis (S3 method)
 #'
 #' For each evaluation column, compute diagnostic metrics at all cutoff values,
@@ -880,18 +1266,18 @@ cutoff.roc <- function(x, cols = NULL, ...) {
     curve_df <- .roc_curve(values, truth, direction = direction)
     curve_df$column <- col
 
-    # Maximum Youden index
-    youden_max_idx <- which.max(curve_df$youden)
-    # Closest to (0,1) corner
-    distance <- sqrt((1 - curve_df$sensitivity)^2 + (1 - curve_df$specificity)^2)
-    corner_min_idx <- which.min(distance)
+    # Select clinically reportable finite cutoffs. Infinite sentinels remain in
+    # the table solely to complete the ROC curve endpoints.
+    optimal_idx <- .roc_optimal_indices(curve_df)
+    youden_max_idx <- optimal_idx$youden
+    corner_min_idx <- optimal_idx$corner
 
     # Mark optimal rows
     curve_df$optimal <- ""
-    curve_df$optimal[youden_max_idx] <- "Youden"
-    if (corner_min_idx == youden_max_idx) {
+    if (!is.na(youden_max_idx)) curve_df$optimal[youden_max_idx] <- "Youden"
+    if (!is.na(corner_min_idx) && corner_min_idx == youden_max_idx) {
       curve_df$optimal[youden_max_idx] <- "Youden / Corner"
-    } else {
+    } else if (!is.na(corner_min_idx)) {
       curve_df$optimal[corner_min_idx] <- "Corner"
     }
 
@@ -971,6 +1357,9 @@ mlr.roc <- function(x, cols = NULL, name = NULL, ...) {
   } else {
     if (!is.character(name) || length(name) != 1L || nchar(name) == 0)
       stop("'name' must be a non-empty character string.", call. = FALSE)
+    if (name %in% x$cols)
+      stop("MLR result name '", name, "' conflicts with an evaluation column. ",
+           "Please use a different name.", call. = FALSE)
     if (name %in% existing_names)
       stop("MLR result '", name, "' already exists. Please use a different name.",
            call. = FALSE)
@@ -1156,19 +1545,24 @@ predict.roc <- function(object, mlr = NULL, newdata = NULL,
   result
 }
 
-#' Plot (S3 method) -- ROC Curve
+#' Plot ROC or cutoff-dependent diagnostic metrics
 #'
-#' Draw ROC curves for evaluation columns and/or MLR model predictions.
-#' Optionally mark optimal cutoff points (requires \code{cutoff.roc()} first).
+#' Draw ROC curves for evaluation columns and/or MLR model predictions, or draw
+#' sensitivity and specificity as functions of the cutoff for one evaluation
+#' column. Optionally mark optimal cutoff points (requires \code{cutoff.roc()}
+#' first).
 #'
 #' @param x      roc object
-#' @param cols   evaluation column names to plot; \code{NULL} (default) plots all,
-#'               \code{c()} (empty) plots none.
-#' @param mlr    MLR model name(s) to overlay; \code{NULL} (default) plots none,
-#'               \code{"all"} plots all stored MLR models.
+#' @param curves ROC curve names to plot. Names can refer to original marker
+#'               columns or stored MLR models. \code{NULL} (default) plots all
+#'               original marker curves; \code{"all"} plots all original and
+#'               MLR curves.
 #' @param cutpoint mark optimal cutoff points: \code{NULL} (default, none),
 #'               \code{"Youden"}, \code{"Corner"}, or \code{"all"}.
-#' @param ...    additional arguments (reserved)
+#' @param type \code{"roc"} (default) draws the conventional ROC curve;
+#'               \code{"cutoff"} draws sensitivity and specificity against
+#'               finite cutoff values for exactly one evaluation column.
+#' @param ...    unused; supplying additional arguments is an error.
 #'
 #' @return invisible ggplot object
 #'
@@ -1176,56 +1570,171 @@ predict.roc <- function(object, mlr = NULL, newdata = NULL,
 #'   obj <- roc(ivd_roc_example, cols = c("x1", "x2"), reference = "ref")
 #'   obj <- auc(obj)
 #'   plot(obj)
-#'   plot(obj, cols = "x1")
+#'   plot(obj, curves = "x1")
+#'   # AUC calculation is not needed for the cutoff-dependent metric plot.
+#'   plot(roc(ivd_roc_example, cols = "x1", reference = "ref"),
+#'        curves = "x1", type = "cutoff")
 #'   obj <- auc(obj); obj <- cutoff(obj); obj <- mlr(obj)
-#'   plot(obj, mlr = "all", cutpoint = "Youden")
+#'   plot(obj, curves = "all", cutpoint = "Youden")
+#'   plot(obj, curves = "x1", type = "cutoff", cutpoint = "Youden")
 #' @export
 plot.roc <- function(x,
-                     cols = NULL, mlr = NULL, cutpoint = NULL, ...) {
+                     curves = NULL, cutpoint = NULL,
+                     type = c("roc", "cutoff"), ...) {
   if (!inherits(x, "roc"))
     stop("Input must be a 'roc' object.", call. = FALSE)
 
   if (!requireNamespace("ggplot2", quietly = TRUE))
     stop("Package 'ggplot2' is required but not installed.", call. = FALSE)
 
-  # Resolve cols: NULL → all; empty vector → none
-  if (is.null(cols)) {
-    cols <- x$cols
-  } else if (length(cols) > 0) {
-    bad <- setdiff(cols, x$cols)
-    if (length(bad) > 0)
-      stop("Column(s) not in roc object: ", paste(bad, collapse = ", "), call. = FALSE)
+  dots <- list(...)
+  if (length(dots)) {
+    dot_names <- names(dots)
+    dot_names[is.na(dot_names) | !nzchar(dot_names)] <- "<unnamed>"
+    stop("Unused argument(s): ", paste(dot_names, collapse = ", "),
+         call. = FALSE)
   }
 
-  # Resolve mlr: NULL → none; "all" → all stored names
-  mlr_names <- NULL
-  if (!is.null(mlr)) {
-    if (identical(mlr, "all")) {
-      mlr_names <- names(x$mlr_results)
-    } else {
-      mlr_names <- mlr
+  type <- match.arg(type)
+
+  # A single curve namespace is shared by original markers and stored models.
+  if (is.null(curves)) {
+    curves <- x$cols
+  } else {
+    if (!is.character(curves) || anyNA(curves) || any(!nzchar(curves)))
+      stop("'curves' must be NULL or a character vector of curve names.",
+           call. = FALSE)
+    if ("all" %in% curves) {
+      if (!identical(curves, "all"))
+        stop("Use 'curves = \"all\"' alone.", call. = FALSE)
+      curves <- c(x$cols, names(x$mlr_results))
     }
-    bad <- setdiff(mlr_names, names(x$mlr_results))
-    if (length(bad) > 0)
-      stop("MLR result(s) not found: ", paste(bad, collapse = ", "), call. = FALSE)
   }
+  if (!length(curves))
+    stop("Nothing to plot. Provide at least one curve in 'curves'.",
+         call. = FALSE)
+  if (anyDuplicated(curves))
+    stop("'curves' must not contain duplicate names.", call. = FALSE)
 
-  if (length(cols) == 0 && (is.null(mlr_names) || length(mlr_names) == 0))
-    stop("Nothing to plot. Provide 'cols' and/or 'mlr'.", call. = FALSE)
+  curve_sources <- vapply(curves, function(curve) {
+    .roc_curve_source(x, curve)
+  }, character(1))
+  marker_curves <- curves[curve_sources == "marker"]
+  model_curves <- curves[curve_sources == "model"]
 
   # Validate cutoff parameter
   if (!is.null(cutpoint))
     cutpoint <- match.arg(cutpoint, c("Youden", "Corner", "all"))
 
-  # Build plot lines: cols
-  has_cols <- length(cols) > 0
-  if (has_cols && length(x$auc_list) == 0L)
-    stop("Run auc() first before plotting columns.", call. = FALSE)
+  # Sensitivity/specificity across finite cutoffs for one raw marker.
+  if (type == "cutoff") {
+    if (length(curves) != 1L)
+      stop("'type = \"cutoff\"' requires exactly one curve.",
+           call. = FALSE)
+    if (length(model_curves))
+      stop("'type = \"cutoff\"' currently supports only original marker curves, ",
+           "not MLR model curves.",
+           call. = FALSE)
+
+    col <- marker_curves[[1L]]
+    direction <- x$col_direction[[col]] %||% "geq"
+    curve <- .roc_curve(x$cols_values[[col]], x$reference_binary,
+                        direction = direction)
+    curve <- curve[is.finite(curve$cutoff), , drop = FALSE]
+    curve <- curve[order(curve$cutoff), , drop = FALSE]
+    if (!nrow(curve))
+      stop("No finite cutoff values are available for plotting.", call. = FALSE)
+
+    cutoff_plot_data <- rbind(
+      data.frame(cutoff = curve$cutoff, metric = "Sensitivity",
+                 value = curve$sensitivity, stringsAsFactors = FALSE),
+      data.frame(cutoff = curve$cutoff, metric = "Specificity",
+                 value = curve$specificity, stringsAsFactors = FALSE)
+    )
+    direction_text <- if (direction == "geq")
+      sprintf("%s: positive when result >= cutoff", col) else
+      sprintf("%s: positive when result <= cutoff", col)
+
+    p <- ggplot2::ggplot(
+      cutoff_plot_data,
+      ggplot2::aes(x = .data$cutoff, y = .data$value,
+                   color = .data$metric, group = .data$metric)) +
+      ggplot2::geom_step(linewidth = 0.85, direction = "hv") +
+      ggplot2::labs(
+        x = "Cutoff", y = "Diagnostic metric",
+        title = "Sensitivity and Specificity vs Cutoff",
+        subtitle = direction_text, color = NULL
+      ) +
+      ggplot2::coord_cartesian(ylim = c(0, 1)) +
+      ggplot2::theme_bw() +
+      ggplot2::theme(
+        legend.position = "bottom",
+        plot.title = ggplot2::element_text(hjust = 0.5),
+        plot.subtitle = ggplot2::element_text(hjust = 0.5)
+      )
+
+    if (!is.null(cutpoint)) {
+      if (is.null(x$cutoff_table))
+        stop("Run cutoff() first before using 'cutpoint' in plot().",
+             call. = FALSE)
+      marks <- .roc_cutpoint_rows(x$cutoff_table, col, cutpoint)
+      if (!nrow(marks))
+        stop("No stored finite cutoff result is available for column '", col,
+             "'. Run cutoff() for this column first.", call. = FALSE)
+      mark_points <- rbind(
+        data.frame(cutoff = marks$cutoff, metric = "Sensitivity",
+                   value = marks$sensitivity),
+        data.frame(cutoff = marks$cutoff, metric = "Specificity",
+                   value = marks$specificity)
+      )
+      mark_labels <- data.frame(
+        cutoff = marks$cutoff,
+        value = pmin(0.96, pmax(marks$sensitivity, marks$specificity) + 0.04),
+        label = sprintf(
+          "%s\ncutoff = %s\nSensitivity = %.3f, Specificity = %.3f",
+          marks$method, .format_num(marks$cutoff),
+          marks$sensitivity, marks$specificity),
+        stringsAsFactors = FALSE
+      )
+      p <- p +
+        ggplot2::geom_vline(
+          data = marks, ggplot2::aes(xintercept = .data$cutoff),
+          color = "grey35", linetype = "dashed") +
+        ggplot2::geom_point(
+          data = mark_points,
+          ggplot2::aes(x = .data$cutoff, y = .data$value),
+          inherit.aes = FALSE, color = "black", size = 2.3)
+      if (requireNamespace("ggrepel", quietly = TRUE)) {
+        p <- p + ggrepel::geom_text_repel(
+          data = mark_labels,
+          ggplot2::aes(x = .data$cutoff, y = .data$value,
+                       label = .data$label),
+          inherit.aes = FALSE, color = "black", size = 3,
+          min.segment.length = 0.2)
+      } else {
+        p <- p + ggplot2::geom_text(
+          data = mark_labels,
+          ggplot2::aes(x = .data$cutoff, y = .data$value,
+                       label = .data$label),
+          inherit.aes = FALSE, color = "black", size = 3, vjust = -0.2)
+      }
+    }
+
+    print(p)
+    return(invisible(p))
+  }
+
+  # Original marker ROC plots retain the existing requirement that auc() has
+  # been run for every selected marker.
+  missing_auc <- setdiff(marker_curves, names(x$auc_list))
+  if (length(missing_auc))
+    stop("Run auc() first for marker curve(s): ",
+         paste(missing_auc, collapse = ", "), ".", call. = FALSE)
 
   plot_lines <- list()
 
-  if (has_cols) {
-    for (col in cols) {
+  if (length(marker_curves)) {
+    for (col in marker_curves) {
       a <- x$auc_list[[col]]
       if (is.null(a)) next
       values    <- x$cols_values[[col]]
@@ -1240,9 +1749,9 @@ plot.roc <- function(x,
     }
   }
 
-  # Build plot lines: MLR
-  if (!is.null(mlr_names) && length(mlr_names) > 0) {
-    for (nm in mlr_names) {
+  # Build plot lines: MLR models
+  if (length(model_curves)) {
+    for (nm in model_curves) {
       entry <- x$mlr_results[[nm]]
       curve <- entry$roc_curve
       label <- sprintf("%s (AUC=%.4f)", nm, entry$auc)
@@ -1261,7 +1770,7 @@ plot.roc <- function(x,
   plot_data <- do.call(rbind, plot_lines)
 
   # Determine title
-  if (!is.null(mlr_names) && length(mlr_names) > 0 && !has_cols)
+  if (length(model_curves) > 0 && !length(marker_curves))
     title <- "MLR ROC Curve"
   else
     title <- "ROC Curve"
@@ -1288,32 +1797,23 @@ plot.roc <- function(x,
     )
 
   # Cutoff annotations
-  if (!is.null(cutpoint) && has_cols) {
+  if (!is.null(cutpoint) && length(marker_curves)) {
     if (is.null(x$cutoff_table))
       stop("Run cutoff() first before using 'cutpoint' in plot().", call. = FALSE)
 
-    ctype <- cutpoint
     plot_cutoff_points <- list()
 
-    for (col in cols) {
-      mark_types <- switch(ctype,
-        Youden = "Youden", Corner = "Corner", all = c("Youden", "Corner"))
-      for (mtype in mark_types) {
-        pattern <- if (mtype == "Youden") "Youden" else "(Corner|Youden / Corner)"
-        ct <- x$cutoff_table[x$cutoff_table$column == col &
-                             grepl(pattern, x$cutoff_table$optimal), , drop = FALSE]
-        if (nrow(ct) > 0) {
-          idx <- if (mtype == "Youden") which.max(ct$youden)
-                 else which.min(sqrt((1 - ct$sensitivity)^2 + (1 - ct$specificity)^2))
-          best <- ct[idx, ]
-          plot_cutoff_points[[length(plot_cutoff_points) + 1L]] <- data.frame(
-            fpr         = 1 - best$specificity,
-            sensitivity = best$sensitivity,
-            group       = col,
-            cutoff_lab  = sprintf("%s cutoff = %s (%s)", col, .format_num(best$cutoff), mtype),
-            stringsAsFactors = FALSE
-          )
-        }
+    for (col in marker_curves) {
+      marks <- .roc_cutpoint_rows(x$cutoff_table, col, cutpoint)
+      if (nrow(marks)) {
+        plot_cutoff_points[[length(plot_cutoff_points) + 1L]] <- data.frame(
+          fpr = 1 - marks$specificity,
+          sensitivity = marks$sensitivity,
+          group = col,
+          cutoff_lab = sprintf("%s cutoff = %s (%s)", col,
+                               .format_num(marks$cutoff), marks$method),
+          stringsAsFactors = FALSE
+        )
       }
     }
 
@@ -1331,6 +1831,9 @@ plot.roc <- function(x,
                    min.segment.length = 0.2)
       }
     }
+  } else if (!is.null(cutpoint)) {
+    stop("'cutpoint' requires at least one original marker curve.",
+         call. = FALSE)
   }
 
   print(p)
@@ -1358,12 +1861,6 @@ summary.roc <- function(object, ...) {
   if (!inherits(object, "roc"))
     stop("Input must be a 'roc' object.", call. = FALSE)
 
-  p <- object$print %||% list(
-    n = object$n, n_total = object$n_total, n_pos = object$n_pos,
-    n_neg = object$n_neg, var_names = list(cols = object$cols,
-    reference = object$reference_name), ref_type = "binary"
-  )
-
   cat("\nROC Analysis -- Summary\n")
   cat(paste(rep("-", 50), collapse = ""), "\n")
 
@@ -1375,6 +1872,12 @@ summary.roc <- function(object, ...) {
 
   # AUC details
   if (length(object$auc_list) > 0 && !is.null(object$auc_table)) print(object$auc_table)
+
+  # Paired AUC comparisons
+  if (length(object$auc_comparisons) > 0) {
+    for (nm in names(object$auc_comparisons))
+      print(object$auc_comparisons[[nm]])
+  }
 
   # Cutoff analysis
   if (!is.null(object$cutoff_table)) print(object$cutoff_table)

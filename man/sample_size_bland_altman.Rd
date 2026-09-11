@@ -2,61 +2,58 @@
 % Please edit documentation in R/013-sample-size.R
 \name{sample_size_bland_altman}
 \alias{sample_size_bland_altman}
-\title{Sample size and power for Bland-Altman agreement assessment}
+\title{Sample size for Bland-Altman agreement assessment}
 \usage{
 sample_size_bland_altman(
-  n = NULL,
-  power = NULL,
+  power = 0.8,
   mu,
   sd,
   delta,
   conf.level = 0.95,
   agree.level = 0.95,
+  method = "lu",
   n.min = 3L,
   n.max = 1e+05
 )
 }
 \arguments{
-\item{n}{Sample size (an integer of at least 3). Provide to compute power,
-or leave \code{NULL} to compute \code{n} from \code{power}.}
+\item{power}{Target power in \verb{(0, 1)}.}
 
-\item{power}{Target power (in \code{(0, 1)}). Provide to compute
-\code{n}, or leave \code{NULL} to compute power from \code{n}.}
+\item{mu}{Anticipated mean difference between the two measurement methods.}
 
-\item{mu}{Mean difference between the two measurement methods.}
+\item{sd}{Anticipated standard deviation of the differences.}
 
-\item{sd}{Standard deviation of the differences. Must be greater than zero.}
+\item{delta}{Positive symmetric clinical agreement limit.}
 
-\item{delta}{Clinical agreement limit. Maximum acceptable difference. Must be \code{> 0}.}
+\item{conf.level}{Confidence level for the confidence intervals around the
+limits of agreement. Default 0.95.}
 
-\item{conf.level}{Confidence level for the agreement limit confidence interval (default 0.95).}
+\item{agree.level}{Central proportion defining the limits of agreement.
+Default 0.95.}
 
-\item{agree.level}{Agreement level for the limits of agreement (default 0.95).}
+\item{method}{Calculation method. Currently only \code{"lu"} is available.}
 
-\item{n.min}{Minimum sample size when searching for \code{n} (only used when computing \code{n}). Default \code{3}.}
+\item{n.min}{Minimum sample size considered. Default 3.}
 
-\item{n.max}{Maximum sample size when searching for \code{n} (only used when computing \code{n}). Default \code{1e5}.}
+\item{n.max}{Maximum sample size considered. Default 100000.}
 }
 \value{
-An object of class \code{sample_size_bland_altman}: a numeric power
-value when \code{n} is supplied, or an integer sample size when
-\code{power} is supplied. Analysis inputs are retained as attributes.
+An object of class \code{sample_size_bland_altman}. The required
+sample size is available as \code{x$n}; the requested and attained powers
+are available as \code{x$target_power} and \code{x$achieved_power}.
 }
 \description{
-Given the clinical limit \code{delta} and either \code{n} (sample size) or
-\code{power} (target power), calculates the other using the method of
-Lu et al. (2016).
+Calculates the minimum number of measurement pairs required to attain a
+target power using the noncentral-t approximation of Lu et al. (2016).
 }
 \examples{
-# Mode 1: compute power given sample size
-sample_size_bland_altman(n = 203, mu = 0.2, sd = 1, delta = 2.5)
-
-# Mode 2: compute sample size given target power
-sample_size_bland_altman(power = 0.80, mu = 0.2, sd = 1, delta = 2.5)
+sample_size_bland_altman(
+  power = 0.80, mu = 0.2, sd = 1, delta = 2.5
+)
 
 }
 \references{
-Lu MJ, Zhong WH, Liu YX, Miao HZ, Li YC, Ji MH (2016)
+Lu MJ, Zhong WH, Liu YX, Miao HZ, Li YC, Ji MH (2016).
 Sample size for assessing agreement between two methods of measurement
 by Bland-Altman method. \emph{International Journal of Biostatistics}, 12(2).
 \doi{10.1515/ijb-2015-0039}

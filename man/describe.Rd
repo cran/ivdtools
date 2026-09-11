@@ -6,6 +6,7 @@
 \alias{regression}
 \alias{bias}
 \alias{bland_altman}
+\alias{report}
 \alias{profile}
 \alias{normal}
 \alias{ci}
@@ -17,6 +18,8 @@
 \alias{cutoff}
 \alias{mlr}
 \alias{auc}
+\alias{auc_compare}
+\alias{tukey}
 \title{Describe an analysis object}
 \usage{
 describe(x, ...)
@@ -28,6 +31,8 @@ regression(x, ...)
 bias(x, ...)
 
 bland_altman(x, ...)
+
+report(x, ...)
 
 profile(object, ...)
 
@@ -50,6 +55,10 @@ cutoff(x, ...)
 mlr(x, ...)
 
 auc(x, ...)
+
+auc_compare(x, ...)
+
+tukey(x, ...)
 }
 \arguments{
 \item{x}{An S3 analysis object.}
@@ -59,6 +68,42 @@ auc(x, ...)
 \item{object}{An S3 analysis object.}
 }
 \value{
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
+The value returned by the dispatched method.
+
 The value returned by the dispatched method.
 }
 \description{

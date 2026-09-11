@@ -39,107 +39,6 @@ ul.task-list{list-style: none;}
 
 
 
-<style type="text/css">
-code {
-white-space: pre;
-}
-.sourceCode {
-overflow: visible;
-}
-</style>
-<style type="text/css" data-origin="pandoc">
-pre > code.sourceCode { white-space: pre; position: relative; }
-pre > code.sourceCode > span { line-height: 1.25; }
-pre > code.sourceCode > span:empty { height: 1.2em; }
-.sourceCode { overflow: visible; }
-code.sourceCode > span { color: inherit; text-decoration: inherit; }
-div.sourceCode { margin: 1em 0; }
-pre.sourceCode { margin: 0; }
-@media screen {
-div.sourceCode { overflow: auto; }
-}
-@media print {
-pre > code.sourceCode { white-space: pre-wrap; }
-pre > code.sourceCode > span { display: inline-block; text-indent: -5em; padding-left: 5em; }
-}
-pre.numberSource code
-{ counter-reset: source-line 0; }
-pre.numberSource code > span
-{ position: relative; left: -4em; counter-increment: source-line; }
-pre.numberSource code > span > a:first-child::before
-{ content: counter(source-line);
-position: relative; left: -1em; text-align: right; vertical-align: baseline;
-border: none; display: inline-block;
--webkit-touch-callout: none; -webkit-user-select: none;
--khtml-user-select: none; -moz-user-select: none;
--ms-user-select: none; user-select: none;
-padding: 0 4px; width: 4em;
-color: #aaaaaa;
-}
-pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa; padding-left: 4px; }
-div.sourceCode
-{ }
-@media screen {
-pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
-}
-code span.al { color: #ff0000; font-weight: bold; } 
-code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } 
-code span.at { color: #7d9029; } 
-code span.bn { color: #40a070; } 
-code span.bu { color: #008000; } 
-code span.cf { color: #007020; font-weight: bold; } 
-code span.ch { color: #4070a0; } 
-code span.cn { color: #880000; } 
-code span.co { color: #60a0b0; font-style: italic; } 
-code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } 
-code span.do { color: #ba2121; font-style: italic; } 
-code span.dt { color: #902000; } 
-code span.dv { color: #40a070; } 
-code span.er { color: #ff0000; font-weight: bold; } 
-code span.ex { } 
-code span.fl { color: #40a070; } 
-code span.fu { color: #06287e; } 
-code span.im { color: #008000; font-weight: bold; } 
-code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } 
-code span.kw { color: #007020; font-weight: bold; } 
-code span.op { color: #666666; } 
-code span.ot { color: #007020; } 
-code span.pp { color: #bc7a00; } 
-code span.sc { color: #4070a0; } 
-code span.ss { color: #bb6688; } 
-code span.st { color: #4070a0; } 
-code span.va { color: #19177c; } 
-code span.vs { color: #4070a0; } 
-code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } 
-</style>
-<script>
-// apply pandoc div.sourceCode style to pre.sourceCode instead
-(function() {
-  var sheets = document.styleSheets;
-  for (var i = 0; i < sheets.length; i++) {
-    if (sheets[i].ownerNode.dataset["origin"] !== "pandoc") continue;
-    try { var rules = sheets[i].cssRules; } catch (e) { continue; }
-    var j = 0;
-    while (j < rules.length) {
-      var rule = rules[j];
-      // check if there is a div.sourceCode rule
-      if (rule.type !== rule.STYLE_RULE || rule.selectorText !== "div.sourceCode") {
-        j++;
-        continue;
-      }
-      var style = rule.style.cssText;
-      // check if color or background-color is set
-      if (rule.style.color === '' && rule.style.backgroundColor === '') {
-        j++;
-        continue;
-      }
-      // replace div.sourceCode by a pre.sourceCode rule
-      sheets[i].deleteRule(j);
-      sheets[i].insertRule('pre.sourceCode{' + style + '}', j);
-    }
-  }
-})();
-</script>
 
 
 
@@ -349,69 +248,118 @@ visualization. The current version requires R &gt;= 4.1.0 and is
 distributed under the MIT license.</p>
 <p>The package provides the following analysis modules:</p>
 <table>
+<colgroup>
+<col width="33%" />
+<col width="33%" />
+<col width="33%" />
+</colgroup>
 <thead>
 <tr class="header">
-<th>Module</th>
-<th>Main entry points</th>
-<th>Related CLSI guideline</th>
+<th align="center">Module</th>
+<th align="center">Main entry points</th>
+<th align="center">Related CLSI guideline</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
-<td>Method comparison</td>
-<td><code>mcr()</code></td>
-<td>EP09</td>
+<td align="center">Method comparison</td>
+<td align="center"><code>mcr()</code></td>
+<td align="center">EP09</td>
 </tr>
 <tr class="even">
-<td>Precision</td>
-<td><code>precision()</code></td>
-<td>EP05</td>
+<td align="center">Reference-material commutability</td>
+<td align="center"><code>commutability()</code></td>
+<td align="center">EP14 EP30 and IFCC Part 2</td>
 </tr>
 <tr class="odd">
-<td>Qualitative agreement</td>
-<td><code>raw_to_table()</code> and others</td>
-<td>EP12</td>
+<td align="center">Precision</td>
+<td align="center"><code>precision()</code></td>
+<td align="center">EP05 and EP15</td>
 </tr>
 <tr class="even">
-<td>Reference interval</td>
-<td><code>reference_interval()</code></td>
-<td>EP28</td>
+<td align="center">Qualitative agreement</td>
+<td align="center"><code>raw_to_table()</code> and others</td>
+<td align="center">EP12</td>
 </tr>
 <tr class="odd">
-<td>Stability</td>
-<td><code>stability_*()</code>, <code>arrhenius()</code>,
+<td align="center">C5/C95 estimation</td>
+<td align="center"><code>c5_c95()</code></td>
+<td align="center">EP12</td>
+</tr>
+<tr class="even">
+<td align="center">Reference interval</td>
+<td align="center"><code>reference_interval()</code></td>
+<td align="center">EP28</td>
+</tr>
+<tr class="odd">
+<td align="center">Stability</td>
+<td align="center"><code>stability_*()</code>, <code>arrhenius()</code>,
 <code>mkt()</code></td>
-<td>EP25</td>
+<td align="center">EP25</td>
 </tr>
 <tr class="even">
-<td>Linearity / curve fitting</td>
-<td><code>fit_equation()</code> family</td>
-<td>EP06</td>
+<td align="center">Linearity</td>
+<td align="center"><code>linearity()</code> and
+<code>linearity_*()</code></td>
+<td align="center">EP06</td>
 </tr>
 <tr class="odd">
-<td>Analytical sensitivity</td>
-<td><code>lob_lod_loq()</code></td>
-<td>EP17</td>
+<td align="center">Curve fitting</td>
+<td align="center"><code>fit_equation()</code> family</td>
+<td align="center">General</td>
 </tr>
 <tr class="even">
-<td>Bottle-to-bottle ANOVA</td>
-<td><code>bottle_anova()</code></td>
-<td>EP15</td>
+<td align="center">Interference</td>
+<td align="center"><code>interference_*()</code></td>
+<td align="center">EP07</td>
 </tr>
 <tr class="odd">
-<td>ROC analysis</td>
-<td><code>roc()</code> family</td>
-<td>EP24</td>
+<td align="center">Dilution, spiking, and hook effect</td>
+<td align="center"><code>dilution_recovery()</code>,
+<code>spike_recovery()</code>, <code>hook_effect()</code></td>
+<td align="center">EP34</td>
 </tr>
 <tr class="even">
-<td>Quality control</td>
-<td><code>qc_chart()</code>, <code>youden_plot()</code></td>
-<td>Westgard rules</td>
+<td align="center">Measurement uncertainty</td>
+<td align="center"><code>uncertainty_*()</code></td>
+<td align="center">EP29</td>
 </tr>
 <tr class="odd">
-<td>Sample size</td>
-<td><code>sample_size_*()</code></td>
-<td>General</td>
+<td align="center">Reference-material bias</td>
+<td align="center"><code>reference_bias()</code></td>
+<td align="center">YY/T 1789.2</td>
+</tr>
+<tr class="even">
+<td align="center">Analytical sensitivity</td>
+<td align="center"><code>sensitivity_lob()</code> /
+<code>sensitivity_lod()</code> / <code>sensitivity_loq()</code></td>
+<td align="center">EP17</td>
+</tr>
+<tr class="odd">
+<td align="center">Bottle-to-bottle ANOVA</td>
+<td align="center"><code>bottle_anova()</code></td>
+<td align="center">EP15</td>
+</tr>
+<tr class="even">
+<td align="center">ROC analysis</td>
+<td align="center"><code>roc()</code> family</td>
+<td align="center">EP24</td>
+</tr>
+<tr class="odd">
+<td align="center">Quality control</td>
+<td align="center"><code>qc_chart()</code>,
+<code>youden_plot()</code></td>
+<td align="center">Westgard rules</td>
+</tr>
+<tr class="even">
+<td align="center">Outliers and normal test</td>
+<td align="center"><code>outliers_test()</code>、<code>normal_test()</code></td>
+<td align="center">General</td>
+</tr>
+<tr class="odd">
+<td align="center">Sample size</td>
+<td align="center"><code>sample_size_*()</code></td>
+<td align="center">General</td>
 </tr>
 </tbody>
 </table>
@@ -420,22 +368,11 @@ pre-specified study protocol, applicable standards, and clinical or
 analytical acceptance limits; they are not a substitute for professional
 judgment.</p>
 </div>
-<div id="quick-start" class="section level2">
-<h2>Quick start</h2>
-<p>Install and load the package:</p>
-<div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="fu">install.packages</span>(<span class="st">&quot;ivdtools&quot;</span>)</span>
-<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a><span class="fu">library</span>(ivdtools)</span></code></pre></div>
-<p>A simple method-comparison example:</p>
-<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a>obj <span class="ot">&lt;-</span> <span class="fu">mcr</span>(ivd_mcr_example, <span class="st">&quot;sid&quot;</span>, <span class="st">&quot;test&quot;</span>, <span class="st">&quot;ref&quot;</span>)</span>
-<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a><span class="fu">summary</span>(obj)</span>
-<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a><span class="fu">plot</span>(obj)</span></code></pre></div>
-</div>
 <div id="detailed-tutorials" class="section level2">
 <h2>Detailed tutorials</h2>
-<p>Detailed tutorials — covering data import, analysis environment
-setup, complete worked examples for every analysis module, and
-AI-assisted automated analysis — are available on the project
-homepage:</p>
+<p>Detailed tutorials covering data import, analysis environment setup,
+and complete worked examples for every analysis module are available on
+the project homepage:</p>
 <p><a href="https://github.com/hiox-tech/ivdtools" class="uri">https://github.com/hiox-tech/ivdtools</a></p>
 </div>
 <div id="feedback" class="section level2">

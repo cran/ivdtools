@@ -13,6 +13,31 @@ test_that("replicate summaries match base calculations and weighting formulas", 
   expect_equal(observed$y_n, rep(3L, 3))
 })
 
+test_that("replicate summaries support multiple method columns", {
+  d <- data.frame(
+    sample = rep(c("a", "b", "c"), each = 3),
+    candidate = c(10, 11, 12, 20, 22, 24, 30, 33, 36),
+    reference = c(9, 10, 11, 18, 20, 22, 27, 30, 33)
+  )
+  observed <- replicate_to_mean(
+    d, "sample", c("candidate", "reference")
+  )
+  expect_named(observed, c(
+    "x", "candidate_mean", "candidate_sd", "candidate_n",
+    "reference_mean", "reference_sd", "reference_n"
+  ))
+  expect_equal(observed$candidate_mean,
+               unname(vapply(split(d$candidate, d$sample), mean, numeric(1))))
+  expect_equal(observed$reference_sd,
+               unname(vapply(split(d$reference, d$sample), stats::sd, numeric(1))))
+  expect_equal(observed$candidate_n, rep(3L, 3))
+  expect_error(
+    replicate_to_mean(d, "sample", c("candidate", "reference"),
+                      weights = "n"),
+    "single response"
+  )
+})
+
 test_that("linear equation fitting agrees with stats::lm", {
   d <- data.frame(x = 1:8, y = c(3.1, 5, 7.2, 8.9, 11.1, 13, 15.2, 16.9))
   observed <- fit_equation("E01", d)
@@ -68,6 +93,9 @@ test_that("fit comparison ranks an exact generating model first", {
   expect_s3_class(cmp, "compare_equation")
   expect_equal(cmp$table$Eq[1], "E01")
   expect_true(all(diff(cmp$table$AIC) >= 0))
+  printed <- paste(capture.output(print(cmp)), collapse = "\n")
+  expect_true(grepl("Formula", printed, fixed = TRUE))
+  expect_true(grepl(cmp$table$Formula[1], printed, fixed = TRUE))
 })
 
 test_that("fit functions validate columns, methods, and weights", {
@@ -97,4 +125,15 @@ test_that("list_equation does not change the console width after a printing erro
 
   expect_error(list_equation(), "simulated printing failure")
   expect_identical(getOption("width"), 173L)
+})
+
+test_that("Sadler variance models are removed from the fit API", {
+  d <- data.frame(x = c(1, 2, 5, 10, 20, 50),
+                  var = c(0.1, 0.3, 0.8, 3.2, 12.5, 78.4))
+  # Sadler is no longer part of fit_equation() / list_equation()
+  expect_error(fit_equation("sadler", d, "x", "var"), "not found|No equation")
+  expect_error(fit_equation("V03", d, "x", "var"), "not found|No equation")
+  tbl <- eq_registry()
+  expect_false(any(tbl$category == "Sadler"))
+  expect_false(any(grepl("^V", tbl$id)))
 })

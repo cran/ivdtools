@@ -7,31 +7,47 @@
 \method{predict}{mcr}(
   object,
   newdata = NULL,
-  candidate = NULL,
   reference = NULL,
+  candidate = NULL,
   inverse = FALSE,
   interval = c("none", "confidence", "prediction", "both"),
   conf.level = 0.95,
+  ci_method = c("auto", "analytic", "jackknife", "rank", "bootstrap_percentile",
+    "bootstrap_standard"),
+  bootstrap_replicates = 5000L,
+  seed = NULL,
   ...
 )
 }
 \arguments{
 \item{object}{mcr object (must call regression() first)}
 
-\item{newdata}{data.frame containing predictor variables. If provided, candidate and
-reference are treated as column names in newdata.}
+\item{newdata}{Data frame containing input values. If provided,
+reference or candidate names a column in it.}
 
-\item{candidate}{Predictor variable. When newdata is not NULL, it is a column name (character) in newdata;
-when newdata is NULL, it is a numeric vector; if also NULL, uses original data.}
+\item{reference}{Reference-method input for forward prediction. With
+newdata, a column name; otherwise a numeric vector.
+If NULL, uses the original reference values.}
 
-\item{reference}{Predictor for inverse prediction (only used when inverse=TRUE). Usage same as candidate.}
+\item{candidate}{Candidate-method input for inverse prediction. With
+newdata, a column name; otherwise a numeric vector.
+If NULL, uses the original candidate values.}
 
-\item{inverse}{Whether to perform inverse prediction (reference to candidate), default FALSE.}
+\item{inverse}{If FALSE, predict candidate from reference. If TRUE,
+algebraically predict reference from candidate.}
 
 \item{interval}{Interval type: "none" (default), "confidence", "prediction", "both".
 Only forward prediction (inverse=FALSE) supports intervals.}
 
 \item{conf.level}{Confidence level, default 0.95}
+
+\item{ci_method}{Parameter-uncertainty method. \code{"auto"} reuses the stored
+regression method except that Passing-Bablok uses percentile Bootstrap.}
+
+\item{bootstrap_replicates}{Number of paired Bootstrap resamples; at least
+5000 when a Bootstrap method is used.}
+
+\item{seed}{Optional integer seed.}
 
 \item{...}{Additional arguments}
 }
@@ -44,8 +60,8 @@ Predict values based on stored regression results.
 \examples{
   obj <- mcr(ivd_mcr_example, "sid", "test", "ref")
   obj <- regression(obj, method = "ols")
-  predict(obj, candidate = c(40, 50, 60))
-  predict(obj, candidate = c(40, 50, 60), interval = "both")
-  predict(obj, newdata = data.frame(xx = c(40, 50)), candidate = "xx")
+  predict(obj, reference = c(40, 50, 60))
+  predict(obj, reference = c(40, 50, 60), interval = "both")
+  predict(obj, newdata = data.frame(xx = c(40, 50)), reference = "xx")
   predict(obj, inverse = TRUE)  # Inverse prediction on original data
 }

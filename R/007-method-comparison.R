@@ -18,16 +18,286 @@ NULL
   ifelse(abs(x) < .Machine$double.eps, .Machine$double.eps, x)
 }
 
+#' Split a data frame at fixed numeric cutpoints
+#'
+#' Split an input data frame into a named list of data frames before analysis.
+#' Cutpoints are applied to one numeric variable using left-closed,
+#' right-open intervals. For example, cutpoints `c(100, 500)` create
+#' `[-Inf, 100)`, `[100, 500)`, and `[500, Inf)`.
+#'
+#' @param data A data frame.
+#' @param variable A single character string naming the numeric variable used
+#'   to split the rows.
+#' @param cutpoints A non-empty, finite, strictly increasing numeric vector.
+#' @param labels Optional unique names for the returned data frames. Its length
+#'   must be `length(cutpoints) + 1`. By default the names are `segment_1`,
+#'   `segment_2`, and so on.
+#' @param na_action How non-finite splitting values are handled: `"error"`
+#'   (default) stops; `"drop"` excludes them and records the excluded count.
+#' @param drop_empty Whether empty intervals are removed. The default is
+#'   `FALSE`, so the returned list preserves all prespecified intervals.
+#'
+#' @return A named list of data frames with class `cutpoint_split`. The
+#'   `segment_info` attribute records interval bounds, labels, and row counts.
+#'
+#' @examples
+#' parts <- split_by_cutpoints(
+#'   ivd_mcr_example, variable = "ref", cutpoints = c(18, 26)
+#' )
+#' parts
+#' parts$segment_1
+#' fits <- lapply(parts, function(d) mcr(d, "sid", "test", "ref"))
+#' @export
+split_by_cutpoints <- function(data, variable, cutpoints, labels = NULL,
+                               na_action = c("error", "drop"),
+                               drop_empty = FALSE) {
+  if (!is.data.frame(data))
+    stop("'data' must be a data frame.", call. = FALSE)
+  if (!is.character(variable) || length(variable) != 1L ||
+      is.na(variable) || !nzchar(variable) || !variable %in% names(data))
+    stop("'variable' must name one column in 'data'.", call. = FALSE)
+  values <- data[[variable]]
+  if (!is.numeric(values))
+    stop("'variable' must identify a numeric column.", call. = FALSE)
+  if (!is.numeric(cutpoints) || !length(cutpoints) ||
+      any(!is.finite(cutpoints)))
+    stop("'cutpoints' must be a non-empty finite numeric vector.",
+         call. = FALSE)
+  if (is.unsorted(cutpoints, strictly = TRUE))
+    stop("'cutpoints' must be strictly increasing and unique.",
+         call. = FALSE)
+  if (!is.logical(drop_empty) || length(drop_empty) != 1L ||
+      is.na(drop_empty))
+    stop("'drop_empty' must be TRUE or FALSE.", call. = FALSE)
+
+  na_action <- match.arg(na_action)
+  n_segments <- length(cutpoints) + 1L
+  if (!is.null(labels)) {
+    if (!is.character(labels) || length(labels) != n_segments ||
+        anyNA(labels) || any(!nzchar(labels)) || anyDuplicated(labels))
+      stop("'labels' must contain one unique, non-empty label per interval.",
+           call. = FALSE)
+    list_names <- labels
+  } else {
+    list_names <- paste0("segment_", seq_len(n_segments))
+  }
+
+  finite <- is.finite(values)
+  n_excluded <- sum(!finite)
+  if (n_excluded && na_action == "error")
+    stop("The splitting variable contains ", n_excluded,
+         " non-finite value(s); use na_action = \"drop\" to exclude them.",
+         call. = FALSE)
+  if (n_excluded) {
+    data <- data[finite, , drop = FALSE]
+    values <- values[finite]
+  }
+
+  membership <- findInterval(values, cutpoints) + 1L
+  lower <- c(-Inf, cutpoints)
+  upper <- c(cutpoints, Inf)
+  format_bound <- function(value) {
+    if (is.infinite(value)) return(if (value < 0) "-Inf" else "Inf")
+    format(value, trim = TRUE, scientific = FALSE)
+  }
+  interval <- vapply(seq_len(n_segments), function(i) {
+    paste0("[", format_bound(lower[i]), ", ",
+           format_bound(upper[i]), ")")
+  }, character(1))
+  counts <- tabulate(membership, nbins = n_segments)
+  info <- data.frame(
+    segment = seq_len(n_segments),
+    name = list_names,
+    interval = interval,
+    lower = lower,
+    upper = upper,
+    n = counts,
+    stringsAsFactors = FALSE
+  )
+  result <- lapply(seq_len(n_segments), function(i) {
+    data[membership == i, , drop = FALSE]
+  })
+  names(result) <- list_names
+
+  if (drop_empty) {
+    keep <- counts > 0L
+    result <- result[keep]
+    info <- info[keep, , drop = FALSE]
+    rownames(info) <- NULL
+  }
+  attr(result, "variable") <- variable
+  attr(result, "cutpoints") <- cutpoints
+  attr(result, "segment_info") <- info
+  attr(result, "n_excluded") <- n_excluded
+  attr(result, "call") <- match.call()
+  class(result) <- c("cutpoint_split", "list")
+  result
+}
+
+#' Print a fixed-cutpoint data split
+#'
+#' @param x A `cutpoint_split` object.
+#' @param ... Additional arguments (currently unused).
+#'
+#' @return The input object, invisibly.
+#' @export
+print.cutpoint_split <- function(x, ...) {
+  info <- attr(x, "segment_info")
+  cat("\nData split by cutpoints\n")
+  cat(sprintf("  Variable: %s\n", attr(x, "variable")))
+  cat(sprintf("  Cutpoints: %s\n\n",
+              paste(format(attr(x, "cutpoints"), trim = TRUE),
+                    collapse = ", ")))
+  if (nrow(info)) {
+    width <- max(nchar(info$name), 9L)
+    for (i in seq_len(nrow(info))) {
+      cat(sprintf("  %-*s  %-20s  n = %d\n", width, info$name[i],
+                  info$interval[i], info$n[i]))
+    }
+  } else {
+    cat("  No non-empty intervals.\n")
+  }
+  n_excluded <- attr(x, "n_excluded")
+  if (!is.null(n_excluded) && n_excluded > 0L)
+    cat(sprintf("\n  Excluded non-finite values: %d\n", n_excluded))
+  invisible(x)
+}
+
+#' Split a data frame by the levels of one categorical variable
+#'
+#' Split an input data frame into a named list of data frames before analysis.
+#' Factor levels retain their declared order; character and logical values use
+#' first-appearance order. The splitting column is retained in every returned
+#' data frame.
+#'
+#' @param data A data frame.
+#' @param variable A single character string naming the factor, character, or
+#'   logical variable used to split the rows.
+#' @param na_action How missing splitting values are handled: `"drop"`
+#'   (default) excludes them and records the excluded count; `"error"` stops.
+#' @param drop_empty Whether unused factor levels are removed. The default is
+#'   `TRUE`. This argument has no effect for character or logical variables,
+#'   whose groups are determined from observed non-missing values.
+#'
+#' @return A named list of data frames with class `factor_split`. List names
+#'   are the original factor levels or categorical values. The `group_info`
+#'   attribute records their order and row counts.
+#'
+#' @examples
+#' d <- data.frame(
+#'   batch = factor(c("Batch-A", "Batch-A", "Batch-B")),
+#'   result = c(10.1, 9.9, 10.4)
+#' )
+#' parts <- split_by_factors(d, variable = "batch")
+#' parts
+#' parts[["Batch-A"]]
+#' means <- lapply(parts, function(z) mean(z$result))
+#' @export
+split_by_factors <- function(data, variable,
+                             na_action = c("drop", "error"),
+                             drop_empty = TRUE) {
+  if (!is.data.frame(data))
+    stop("'data' must be a data frame.", call. = FALSE)
+  if (!is.character(variable) || length(variable) != 1L ||
+      is.na(variable) || !nzchar(variable) || !variable %in% names(data))
+    stop("'variable' must name one column in 'data'.", call. = FALSE)
+  values <- data[[variable]]
+  if (!(is.factor(values) || is.character(values) || is.logical(values)))
+    stop("'variable' must identify a factor, character, or logical column.",
+         call. = FALSE)
+  if (!is.logical(drop_empty) || length(drop_empty) != 1L ||
+      is.na(drop_empty))
+    stop("'drop_empty' must be TRUE or FALSE.", call. = FALSE)
+
+  na_action <- match.arg(na_action)
+  missing <- is.na(values)
+  n_excluded <- sum(missing)
+  if (n_excluded && na_action == "error")
+    stop("The splitting variable contains ", n_excluded,
+         " missing value(s); use na_action = \"drop\" to exclude them.",
+         call. = FALSE)
+  if (n_excluded) {
+    data <- data[!missing, , drop = FALSE]
+    values <- values[!missing]
+  }
+
+  observed <- as.character(values)
+  if (is.factor(values)) {
+    group_levels <- levels(values)
+    if (drop_empty)
+      group_levels <- group_levels[group_levels %in% observed]
+  } else {
+    group_levels <- unique(observed)
+  }
+  if (!length(group_levels))
+    stop("No non-missing groups remain after applying the split rules.",
+         call. = FALSE)
+
+  counts <- vapply(group_levels, function(level) {
+    sum(observed == level)
+  }, integer(1))
+  result <- lapply(group_levels, function(level) {
+    data[observed == level, , drop = FALSE]
+  })
+  names(result) <- group_levels
+
+  info <- data.frame(
+    group = seq_along(group_levels),
+    name = group_levels,
+    level = group_levels,
+    n = unname(counts),
+    stringsAsFactors = FALSE
+  )
+  attr(result, "variable") <- variable
+  attr(result, "group_info") <- info
+  attr(result, "n_excluded") <- n_excluded
+  attr(result, "call") <- match.call()
+  class(result) <- c("factor_split", "list")
+  result
+}
+
+#' Print a categorical data split
+#'
+#' @param x A `factor_split` object.
+#' @param ... Additional arguments (currently unused).
+#'
+#' @return The input object, invisibly.
+#' @export
+print.factor_split <- function(x, ...) {
+  info <- attr(x, "group_info")
+  n_excluded <- attr(x, "n_excluded") %||% 0L
+  cat("\nData split by factors\n")
+  cat(sprintf("  Variable: %s\n", attr(x, "variable")))
+  cat(sprintf("  Groups: %d\n", nrow(info)))
+  cat(sprintf("  Missing/excluded: %d\n\n", n_excluded))
+  display_name <- ifelse(nzchar(info$name), info$name, "<empty>")
+  width <- max(nchar(display_name), 5L)
+  for (i in seq_len(nrow(info))) {
+    cat(sprintf("  %-*s  n = %d\n", width, display_name[i], info$n[i]))
+  }
+  invisible(x)
+}
+
 #' mcr constructor
 #'
-#' Create a method comparison regression (mcr) object containing sample IDs, test method, and reference method data.
+#' Create a method comparison regression (mcr) object containing one summarized
+#' row per sample ID. Raw replicate rows must first be summarized with
+#' [replicate_to_mean()] or by the user.
 #'
 #' @param data  Data frame with id, candidate, reference columns
 #' @param id    ID variable name (character), used to identify samples
-#' @param candidate Test method variable name (character, method under evaluation)
-#' @param reference  Reference method variable name (character, standard method)
+#' @param candidate Candidate/test method variable name (character), used as
+#'   the response (Y) throughout regression and plotting.
+#' @param reference Reference/comparative method variable name (character),
+#'   used as the predictor (X) throughout regression and plotting.
 #' @param weights Optional column name (character) in data containing non-negative finite
 #'   numeric weights for weighted regression. Default NULL (no weighting).
+#' @param candidate_sd,reference_sd Optional column names containing within-sample
+#'   SDs for summarized replicate data. Supply both when `lambda = "replicates"`
+#'   will be used with one mean pair per sample.
+#' @param candidate_n,reference_n Optional column names containing replicate
+#'   counts for summarized data. Supply both or neither. Without them, equal
+#'   replicate counts are assumed and cancel from the variance ratio.
 #'
 #' @return Returns an S3 "mcr" object containing:
 #'   \item{call}{Original function call}
@@ -37,7 +307,8 @@ NULL
 #'   \item{candidate_name / reference_name}{Method column names}
 #'   \item{n}{Number of complete pairs}
 #'   \item{complete_idx}{Row indices of complete pairs in the original data}
-#'   and analysis result storage slots: $correlation, $regression, $outlier, $bland_altman
+#'   and analysis result storage slots: $correlation, $regression,
+#'   $outlier, $bland_altman
 #'
 #' @examples
 #'   df <- data.frame(sid = 1:30,
@@ -45,7 +316,9 @@ NULL
 #'                    ref  = rnorm(30, 50, 10))
 #'   obj <- mcr(df, "sid", "test", "ref")
 #' @export
-mcr <- function(data, id, candidate, reference, weights = NULL) {
+mcr <- function(data, id, candidate, reference, weights = NULL,
+                candidate_sd = NULL, reference_sd = NULL, candidate_n = NULL,
+                reference_n = NULL) {
 
   # Input validation
   if (!is.data.frame(data))
@@ -67,6 +340,32 @@ mcr <- function(data, id, candidate, reference, weights = NULL) {
   if (!is.numeric(ref))
     stop("'reference' column must be numeric.")
 
+  summary_names <- list(candidate_sd = candidate_sd, reference_sd = reference_sd,
+                        candidate_n = candidate_n, reference_n = reference_n)
+  supplied <- !vapply(summary_names, is.null, logical(1))
+  if (xor(supplied["candidate_sd"], supplied["reference_sd"]))
+    stop("'candidate_sd' and 'reference_sd' must be supplied together.",
+         call. = FALSE)
+  if (xor(supplied["candidate_n"], supplied["reference_n"]))
+    stop("'candidate_n' and 'reference_n' must be supplied together.",
+         call. = FALSE)
+  for (nm in names(summary_names)[supplied]) {
+    column <- summary_names[[nm]]
+    if (!is.character(column) || length(column) != 1L ||
+        !column %in% names(data))
+      stop("'", nm, "' must name a column in 'data'.", call. = FALSE)
+    values <- data[[column]]
+    if (!is.numeric(values) || any(!is.finite(values)))
+      stop("'", nm, "' column must contain finite numeric values.",
+           call. = FALSE)
+    if (grepl("_sd$", nm) && any(values < 0))
+      stop("'", nm, "' column must be non-negative.", call. = FALSE)
+    if (grepl("_n$", nm) &&
+        any(values < 2 | values != as.integer(values)))
+      stop("'", nm, "' column must contain integer replicate counts >= 2.",
+           call. = FALSE)
+  }
+
   # Complete-pair analysis
   ok <- is.finite(cand) & is.finite(ref)
   n  <- sum(ok)
@@ -75,6 +374,10 @@ mcr <- function(data, id, candidate, reference, weights = NULL) {
 
   if (n < 3L)
     stop("Need at least 3 complete pairs for method comparison, got ", n, ".")
+  if (anyDuplicated(id_vec[!is.na(id_vec)]))
+    stop("'mcr()' requires one summarized row per sample ID. Summarize raw ",
+         "replicates first with replicate_to_mean() or provide precomputed means.",
+         call. = FALSE)
 
   # Weights column validation
   if (!is.null(weights)) {
@@ -130,6 +433,15 @@ mcr <- function(data, id, candidate, reference, weights = NULL) {
     print           = print_slot,
     weights_name    = weights,
     weights         = weights_vec,
+    replicate_columns = summary_names,
+    candidate_sd    = if (supplied["candidate_sd"])
+      data[[candidate_sd]][ok] else NULL,
+    reference_sd    = if (supplied["reference_sd"])
+      data[[reference_sd]][ok] else NULL,
+    candidate_n     = if (supplied["candidate_n"])
+      as.integer(data[[candidate_n]][ok]) else NULL,
+    reference_n     = if (supplied["reference_n"])
+      as.integer(data[[reference_n]][ok]) else NULL,
     describe        = NULL,
     correlation     = NULL,
     regression      = NULL,
@@ -184,8 +496,8 @@ print.mcr <- function(x, ...) {
   if (p$n_miss > 0)
     cat(sprintf("  Missing/excluded:  %d\n", p$n_miss))
   cat(sprintf("  ID variable:       %s\n", p$var_names$id))
-  cat(sprintf("  Test method (X):   %s\n", p$var_names$candidate))
-  cat(sprintf("  Reference (Y):     %s\n", p$var_names$reference))
+  cat(sprintf("  Reference (X):     %s\n", p$var_names$reference))
+  cat(sprintf("  Candidate (Y):     %s\n", p$var_names$candidate))
   if (p$n_dup > 0)
     cat(sprintf("  Duplicate IDs:     %d (rows: %s)\n",
                 p$n_dup, paste(p$dup_ids, collapse = ", ")))
@@ -267,16 +579,6 @@ summary.mcr <- function(object, ...) {
   if (!inherits(object, "mcr"))
     stop("Input must be an 'mcr' object.")
 
-  p <- object$print %||% list(
-    data_class = class(object$data)[1L],
-    n          = object$n,
-    n_total    = nrow(object$data),
-    n_miss     = nrow(object$data) - object$n,
-    n_dup      = 0L,
-    var_names  = list(id = object$id_name, candidate = object$candidate_name,
-                      reference = object$reference_name)
-  )
-
   cat("\nMethod Comparison Regression (mcr)\n")
   cat("-----------------------------------------------------\n")
   print.mcr(object)
@@ -319,9 +621,9 @@ print.mcr_describe <- function(x, digits = NULL, ...) {
 
   # Three rows for method comparison
   tbl_rows <- list(
-    list(name = sprintf("  %s (X)", d$candidate_name), vals = d$candidate_values),
-    list(name = sprintf("  %s (Y)", d$reference_name), vals = d$reference_values),
-    list(name = "  Diff (X-Y)",              vals = d$diff_values)
+    list(name = sprintf("  %s (X)", d$reference_name), vals = d$reference_values),
+    list(name = sprintf("  %s (Y)", d$candidate_name), vals = d$candidate_values),
+    list(name = "  Diff (Y-X)",              vals = d$diff_values)
   )
 
   # Add other numeric columns to the main table
@@ -417,6 +719,17 @@ print.mcr_regression <- function(x, ...) {
   cat(sprintf("  Method: %s\n", x$method))
   if (!is.null(x$weights_spec))
     cat(sprintf("  Weights: %s\n", x$weights_spec))
+  if (!is.null(x$weight_iterations))
+    cat(sprintf("  Weight updates: %d\n", x$weight_iterations))
+  if (!is.null(x$ci_method))
+    cat(sprintf("  CI method: %s\n", x$ci_method))
+  if (!is.null(x$lambda_metadata))
+    cat(sprintf("  Lambda: %s (from %s)\n", .format_num(x$lambda),
+                x$lambda_metadata$source))
+  if (!is.null(x$bootstrap))
+    cat(sprintf("  Bootstrap: %d effective / %d requested (%d failed)\n",
+                x$bootstrap$effective, x$bootstrap$requested,
+                x$bootstrap$failed))
   cat(sprintf("  Intercept = %s  (SE = %s)\n",
               .format_num(x$intercept), .format_num(x$intercept_se)))
   cat(sprintf("  Slope     = %s  (SE = %s)\n",
@@ -489,8 +802,27 @@ print.mcr_bland_altman <- function(x, ...) {
   cat(sprintf("  Type:        %s\n", x$type))
   cat(sprintf("  Y-axis:      %s\n", x$y_label))
   cat(sprintf("  X-axis:      %s\n", x$x_label))
+  if (!is.null(x$percent_denominator))
+    cat(sprintf("  Percent base: %s\n", x$percent_denominator))
+  if (!is.null(x$method)) cat(sprintf("  Method:       %s\n", x$method))
   cat(sprintf("  n = %d\n\n", x$n))
-  cat(sprintf("  Mean diff:       %s\n", .format_num(x$mean_diff)))
+  center_label <- switch(x$method,
+    nonparametric = "Median diff",
+    hodges_lehmann = "HL pseudomedian",
+    "Mean diff")
+  cat(sprintf("  %-16s %s\n", paste0(center_label, ":"), .format_num(x$center)))
+  if (!is.null(x$center_ci)) {
+    if (identical(x$method, "nonparametric") &&
+        !is.null(x$center_ci_coverage)) {
+      cat(sprintf("  %.0f%% requested CI for %s (actual %.1f%%): [%s, %s]\n",
+                  conf_pct, tolower(center_label), x$center_ci_coverage * 100,
+                  .format_num(x$center_ci[1L]), .format_num(x$center_ci[2L])))
+    } else {
+      cat(sprintf("  %.0f%% CI for %s: [%s, %s]\n", conf_pct,
+                  tolower(center_label), .format_num(x$center_ci[1L]),
+                  .format_num(x$center_ci[2L])))
+    }
+  }
   cat(sprintf("  SD diff:         %s\n", .format_num(x$sd_diff)))
   cat(sprintf("  %.0f%% LoA: [%s, %s]\n", agree_pct,
               .format_num(x$loa[1L]), .format_num(x$loa[2L])))
@@ -689,7 +1021,7 @@ describe.mcr <- function(x, cols = NULL, digits = 4L, ...) {
 
 #' Correlation analysis (S3 method)
 #'
-#' Perform correlation analysis between the test method (X) and reference method (Y),
+#' Perform correlation analysis between the reference method (X) and candidate method (Y),
 #' supporting Pearson, Spearman, and Kendall methods.
 #'
 #' @param x       mcr object
@@ -879,6 +1211,274 @@ correlation.mcr <- function(x, method = c("pearson", "spearman", "kendall"), ...
 }
 
 
+# Internal point-estimate helpers used by jackknife and bootstrap refits.
+.deming_point <- function(x, y, lambda = 1, weights = NULL) {
+  if (is.null(weights)) weights <- rep(1, length(x))
+  w <- weights / sum(weights)
+  mx <- sum(w * x); my <- sum(w * y)
+  sxx <- sum(w * (x - mx)^2)
+  syy <- sum(w * (y - my)^2)
+  sxy <- sum(w * (x - mx) * (y - my))
+  if (!is.finite(sxy) || abs(sxy) <= .Machine$double.eps)
+    stop("Zero covariance between x and y; cannot fit Deming regression.",
+         call. = FALSE)
+  u <- syy - lambda * sxx
+  slope <- (u + sqrt(u^2 + 4 * lambda * sxy^2)) / (2 * sxy)
+  c(intercept = my - slope * mx, slope = slope)
+}
+
+.constant_cv_point <- function(x, y, lambda, epsilon = 1e-10) {
+  if (any(!is.finite(x) | !is.finite(y) | x <= 0 | y <= 0))
+    stop("Constant-CV Deming requires strictly positive finite concentrations ",
+         "for both methods.", call. = FALSE)
+  .require_pkg("ppwdeming")
+  # ppwdeming defines lambda as Var(X)/Var(Y); ivdtools consistently exposes
+  # Var(Y)/Var(X), hence the reciprocal at this single package boundary.
+  raw <- ppwdeming::WD_Linnet(
+    X = x, Y = y, lambda = 1 / lambda, getCI = FALSE, epsilon = epsilon
+  )
+  if (any(!is.finite(c(raw$alpha, raw$beta))))
+    stop("Constant-CV Deming did not return finite coefficients.", call. = FALSE)
+
+  # Reconstruct Linnet's final latent readings and weights for diagnostics.
+  latent_x <- x; latent_y <- y; iter <- 0L; rel_change <- Inf
+  pkg_lambda <- 1 / lambda
+  repeat {
+    iter <- iter + 1L
+    old_x <- latent_x; old_y <- latent_y
+    w <- ((latent_x + latent_y) / 2)^(-2)
+    sw <- sum(w); xb <- sum(w * x) / sw; yb <- sum(w * y) / sw
+    u <- sum(w * (x - xb)^2); q <- sum(w * (y - yb)^2)
+    p <- sum(w * (x - xb) * (y - yb))
+    disc <- (u - pkg_lambda * q)^2 + 4 * pkg_lambda * p^2
+    b <- (pkg_lambda * q - u + sqrt(disc)) / (2 * pkg_lambda * p)
+    a <- yb - b * xb
+    d <- y - a - b * x; den <- 1 + pkg_lambda * b^2
+    latent_x <- x + pkg_lambda * b * d / den
+    latent_y <- y - d / den
+    rel_change <- sum((old_x - latent_x)^2 + (old_y - latent_y)^2) /
+      sum(old_x^2 + old_y^2)
+    if (!is.finite(rel_change) || rel_change <= epsilon || iter >= 10000L) break
+  }
+  list(
+    coefficients = c(intercept = raw$alpha, slope = raw$beta),
+    latent_reference = latent_x,
+    latent_candidate = latent_y,
+    latent_concentration = (latent_x + latent_y) / 2,
+    weights = ((latent_x + latent_y) / 2)^(-2),
+    convergence = list(converged = is.finite(rel_change) && rel_change <= epsilon,
+                       iterations = iter, relative_change = rel_change,
+                       tolerance = epsilon)
+  )
+}
+
+.profile_variance_function <- function(model, component, label) {
+  if (is.function(model)) {
+    fun <- function(z) {
+      value <- model(z)
+      if (!is.numeric(value) || length(value) != length(z) ||
+          any(!is.finite(value) | value <= 0))
+        stop(label, " variance function must return one positive finite ",
+             "variance per concentration.", call. = FALSE)
+      as.numeric(value)
+    }
+    return(list(fun = fun, range = NULL, source = "function"))
+  }
+  if (!inherits(model, "precision") || is.null(model$profile$fits))
+    stop(label, " variance model must be a function or a precision object ",
+         "after profile().", call. = FALSE)
+  fit <- model$profile$fits[[component]]
+  if (is.null(fit) || is.null(fit$vfp) || is.null(fit$best_no))
+    stop("Precision profile component '", component, "' is unavailable for ",
+         label, ".", call. = FALSE)
+  observed_range <- range(fit$data$mean, finite = TRUE)
+  fun <- function(z) {
+    prediction <- suppressWarnings(VFP::predict.VFP(
+      fit$vfp, model.no = fit$best_no, newdata = z, type = "sd"
+    ))
+    value <- as.numeric(prediction$Fitted)^2
+    if (length(value) != length(z) || any(!is.finite(value) | value <= 0))
+      stop(label, " precision profile produced non-positive or non-finite ",
+           "variance predictions.", call. = FALSE)
+    value
+  }
+  list(fun = fun, range = observed_range,
+       source = paste0("precision:", component))
+}
+
+.precision_profile_point <- function(x, y, reference_fun, candidate_fun,
+                                     epsilon = 1e-8) {
+  .require_pkg("ppwdeming")
+  raw <- ppwdeming::PWD_known(
+    X = x, Y = y,
+    gfun = function(z, parms) reference_fun(z),
+    hfun = function(z, parms) candidate_fun(z),
+    gparms = numeric(0), hparms = numeric(0), epsilon = epsilon,
+    getCI = FALSE
+  )
+  if (any(!is.finite(c(raw$alpha, raw$beta))))
+    stop("Precision-profile Deming did not return finite coefficients.",
+         call. = FALSE)
+  list(
+    coefficients = c(intercept = raw$alpha, slope = raw$beta),
+    latent_concentration = raw$mu,
+    fitted_candidate = raw$fity,
+    reference_variance = reference_fun(raw$mu),
+    candidate_variance = candidate_fun(raw$fity),
+    scaled_residuals = raw$scalr,
+    convergence = list(converged = all(is.finite(c(raw$mu, raw$fity, raw$scalr))),
+                       criterion = raw$L, tolerance = epsilon)
+  )
+}
+
+.replicate_lambda_data <- function(x) {
+  if (!is.null(x$candidate_sd)) {
+    cn <- x$candidate_n; rn <- x$reference_n
+    if (xor(is.null(cn), is.null(rn)))
+      stop("Both candidate and reference replicate counts are required.",
+           call. = FALSE)
+    if (!is.null(cn) && (length(unique(cn)) != 1L || length(unique(rn)) != 1L))
+      stop("Replicate counts must be constant across samples for scalar ",
+           "lambda; use weights = \"precision_profile\" for varying counts.",
+           call. = FALSE)
+    if (is.null(cn)) {
+      candidate_var <- mean(x$candidate_sd^2)
+      reference_var <- mean(x$reference_sd^2)
+      mean_ratio <- 1
+      counts <- list(candidate = NA_integer_, reference = NA_integer_)
+      pooling <- "equal-replicate-count assumption"
+    } else {
+      candidate_var <- sum((cn - 1) * x$candidate_sd^2) / sum(cn - 1)
+      reference_var <- sum((rn - 1) * x$reference_sd^2) / sum(rn - 1)
+      mean_ratio <- unique(rn) / unique(cn)
+      counts <- list(candidate = unique(cn), reference = unique(rn))
+      pooling <- "degrees-of-freedom pooled"
+    }
+    lambda <- candidate_var / reference_var * mean_ratio
+    if (!is.finite(lambda) || lambda <= 0)
+      stop("Pooled candidate and reference replicate variances must both be ",
+           "positive and finite to estimate lambda.", call. = FALSE)
+    return(list(x = x$reference, y = x$candidate, id = x$id,
+                complete_idx = x$complete_idx, lambda = lambda,
+                metadata = list(source = "summarized SD data", pooling = pooling,
+                  replicate_counts = counts,
+                  pooled_variance = c(reference = reference_var,
+                                      candidate = candidate_var))))
+  }
+  stop("lambda = \"replicates\" requires summarized mean data plus ",
+       "candidate_sd and reference_sd columns. Summarize raw measurements ",
+       "with replicate_to_mean() first.", call. = FALSE)
+}
+
+.with_seed_preserved <- function(seed, code) {
+  if (is.null(seed)) return(force(code))
+  if (!is.numeric(seed) || length(seed) != 1L || !is.finite(seed) ||
+      seed != as.integer(seed))
+    stop("'seed' must be NULL or a single finite integer.", call. = FALSE)
+  had_seed <- exists(".Random.seed", .GlobalEnv, inherits = FALSE)
+  if (had_seed) old_seed <- get(".Random.seed", .GlobalEnv, inherits = FALSE)
+  on.exit(if (had_seed) assign(".Random.seed", old_seed, .GlobalEnv)
+          else if (exists(".Random.seed", .GlobalEnv, inherits = FALSE))
+            rm(".Random.seed", envir = .GlobalEnv), add = TRUE)
+  set.seed(as.integer(seed))
+  force(code)
+}
+
+.fit_point_spec <- function(spec, index = seq_along(spec$x)) {
+  xx <- spec$x[index]; yy <- spec$y[index]
+  ww <- if (is.null(spec$weights)) NULL else spec$weights[index]
+  if (spec$method == "ols") {
+    fit <- if (is.null(ww)) stats::lm(yy ~ xx) else stats::lm(yy ~ xx, weights = ww)
+    return(setNames(unname(stats::coef(fit)), c("intercept", "slope")))
+  }
+  if (spec$method == "wls") {
+    if (identical(spec$weights_mode, "residual")) {
+      fit <- stats::lm(yy ~ xx)
+      for (iteration in seq_len(spec$weight_iterations)) {
+        sd_fit <- stats::lm(abs(stats::residuals(fit)) ~ xx)
+        fitted_sd <- as.numeric(stats::fitted(sd_fit))
+        if (any(!is.finite(fitted_sd) | fitted_sd <= 0))
+          stop("Residual SD refit failed.", call. = FALSE)
+        fit <- stats::lm(yy ~ xx, weights = 1 / fitted_sd^2)
+      }
+    } else {
+      if (identical(spec$weights_mode, "constant_cv")) ww <- 1 / xx^2
+      fit <- stats::lm(yy ~ xx, weights = ww)
+    }
+    return(setNames(unname(stats::coef(fit)), c("intercept", "slope")))
+  }
+  if (spec$method == "deming") return(.deming_point(xx, yy, spec$lambda))
+  if (spec$method == "wdeming") {
+    if (identical(spec$weights_mode, "constant_cv"))
+      return(.constant_cv_point(xx, yy, spec$lambda,
+                                spec$epsilon)$coefficients)
+    if (identical(spec$weights_mode, "precision_profile"))
+      return(.precision_profile_point(xx, yy, spec$reference_fun,
+        spec$candidate_fun, spec$epsilon)$coefficients)
+    return(.deming_point(xx, yy, spec$lambda, ww))
+  }
+  if (spec$method == "pb") return(.pb_point(xx, yy)[c("intercept", "slope")])
+  stop("Unknown regression fit specification.", call. = FALSE)
+}
+
+.resample_indices <- function(ids) {
+  sample.int(length(ids), replace = TRUE)
+}
+
+.bootstrap_regression <- function(spec, replicates, seed = NULL) {
+  draws <- .with_seed_preserved(seed, replicate(as.integer(replicates), {
+    index <- .resample_indices(spec$id)
+    tryCatch(.fit_point_spec(spec, index), error = function(e)
+      c(intercept = NA_real_, slope = NA_real_))
+  }))
+  draws <- t(draws)
+  colnames(draws) <- c("intercept", "slope")
+  ok <- stats::complete.cases(draws) & apply(draws, 1L, function(z) all(is.finite(z)))
+  valid <- draws[ok, , drop = FALSE]
+  failed <- sum(!ok)
+  if (nrow(valid) < max(100L, ceiling(replicates / 2)))
+    stop("Too few successful bootstrap fits (", nrow(valid), " of ",
+         replicates, ").", call. = FALSE)
+  if (failed)
+    warning(failed, " of ", replicates, " bootstrap fits failed and were omitted.",
+            call. = FALSE)
+  list(samples = valid, requested = as.integer(replicates),
+       effective = nrow(valid), failed = failed, seed = seed)
+}
+
+
+# Internal function: Passing-Bablok Algorithm I point estimate
+.pb_point <- function(x, y) {
+  n <- length(x)
+  pairs <- utils::combn(seq_len(n), 2L)
+  dx <- x[pairs[2L, ]] - x[pairs[1L, ]]
+  dy <- y[pairs[2L, ]] - y[pairs[1L, ]]
+  duplicate_pair <- abs(dx) <= .Machine$double.eps &
+    abs(dy) <= .Machine$double.eps
+  slopes <- dy[!duplicate_pair] / dx[!duplicate_pair]
+
+  if (!length(slopes))
+    stop("No valid pairwise slopes for Passing-Bablok regression.")
+
+  k <- sum(slopes < -1)
+  slopes <- slopes[abs(slopes + 1) > .Machine$double.eps]
+  slopes <- sort(slopes)
+  n_slopes <- length(slopes)
+  if (!n_slopes)
+    stop("No valid pairwise slopes remain after excluding slopes equal to -1.")
+
+  shifted_rank <- function(rank) ((rank + k - 1L) %% n_slopes) + 1L
+  middle <- if (n_slopes %% 2L) {
+    (n_slopes + 1L) / 2L
+  } else {
+    c(n_slopes / 2L, n_slopes / 2L + 1L)
+  }
+  slope <- mean(slopes[shifted_rank(middle)])
+  c(intercept = stats::median(y - slope * x), slope = slope,
+    k = k, n_slopes = n_slopes)
+}
+
+
 # Internal function: Passing-Bablok regression
 .pb_fit <- function(x, y, conf.level = 0.95) {
 
@@ -886,36 +1486,64 @@ correlation.mcr <- function(x, method = c("pearson", "spearman", "kendall"), ...
   if (n < 5L)
     stop("Passing-Bablok regression requires at least 5 complete pairs, got ", n, ".")
 
-  # All pairwise slopes
-  slopes <- numeric(0)
-  for (i in 1:(n - 1)) {
-    for (j in (i + 1):n) {
-      denom <- x[j] - x[i]
-      if (abs(denom) > .Machine$double.eps) {
-        s <- (y[j] - y[i]) / denom
-        # Exclude slopes exactly equal to -1 (Passing & Bablok theoretical requirement)
-        if (abs(s + 1) > .Machine$double.eps)
-          slopes <- c(slopes, s)
-      }
-    }
-  }
+  # All pairwise slopes. Vertical pairs are represented by signed infinities;
+  # only exact duplicate pairs are undefined and omitted (EP09c Appendix I).
+  pairs <- utils::combn(seq_len(n), 2L)
+  denom <- x[pairs[2L, ]] - x[pairs[1L, ]]
+  delta_y <- y[pairs[2L, ]] - y[pairs[1L, ]]
+  duplicate_pair <- abs(denom) <= .Machine$double.eps &
+    abs(delta_y) <= .Machine$double.eps
+  slopes <- delta_y[!duplicate_pair] / denom[!duplicate_pair]
 
-  m <- length(slopes)
-  if (m == 0L)
+  if (!length(slopes))
     stop("No valid pairwise slopes for Passing-Bablok regression.")
 
+  # Algorithm I bias correction: omit slopes equal to -1, count slopes below
+  # -1 as K, then shift all point and interval ranks by K.
+  K <- sum(slopes < -1)
+  slopes <- slopes[abs(slopes + 1) > .Machine$double.eps]
   slopes <- sort(slopes)
+  m <- length(slopes)
+  if (m == 0L)
+    stop("No valid pairwise slopes remain after excluding slopes equal to -1.")
+  shifted_rank <- function(rank) ((rank + K - 1L) %% m) + 1L
 
   # Regression estimates
-  slope_est <- median(slopes)
+  middle <- if (m %% 2L) (m + 1L) / 2L else c(m / 2L, m / 2L + 1L)
+  slope_est <- mean(slopes[shifted_rank(middle)])
   intercept_est <- median(y - slope_est * x)
 
-  # Slope confidence interval
+  # Jackknife parameter covariance is retained for prediction intervals.
+  # Passing-Bablok confidence limits below continue to use the method's
+  # rank-based construction; the jackknife quantities are used only when a
+  # new-point confidence or prediction interval is requested.
+  jack <- t(vapply(seq_len(n), function(i) {
+    z <- tryCatch(.pb_point(x[-i], y[-i]), error = function(e) NULL)
+    if (is.null(z)) c(intercept = NA_real_, slope = NA_real_)
+    else z[c("intercept", "slope")]
+  }, numeric(2)))
+  jack_ok <- stats::complete.cases(jack)
+  if (sum(jack_ok) >= 3L) {
+    jack <- jack[jack_ok, , drop = FALSE]
+    nj <- nrow(jack)
+    jack_cov <- (nj - 1) / nj * stats::cov(jack) * (nj - 1)
+    int_se <- sqrt(jack_cov["intercept", "intercept"])
+    slope_se <- sqrt(jack_cov["slope", "slope"])
+    cov_xy <- jack_cov["intercept", "slope"]
+  } else {
+    int_se <- slope_se <- cov_xy <- NA_real_
+  }
+
+  # Rank confidence interval from Algorithm I (EP09c I6-I11).
   z <- qnorm(1 - (1 - conf.level) / 2)
-  K <- (n * (n - 1) / 2 - z * sqrt(n * (n - 1) * (2 * n + 5) / 18)) / 2
-  K <- max(1, floor(K))
-  ci_lower <- slopes[K]
-  ci_upper <- slopes[m - K + 1]
+  c_gamma <- z * sqrt(n * (n - 1) * (2 * n + 5) / 18)
+  rank_lower <- max(1L, as.integer(round((m - c_gamma) / 2)))
+  rank_upper <- min(m, m - rank_lower + 1L)
+  ci_lower <- slopes[shifted_rank(rank_lower)]
+  ci_upper <- slopes[shifted_rank(rank_upper)]
+  if (ci_lower > ci_upper) {
+    tmp <- ci_lower; ci_lower <- ci_upper; ci_upper <- tmp
+  }
 
   # Intercept confidence interval (based on slope CI bounds)
   int_lower <- median(y - ci_upper * x)
@@ -929,14 +1557,15 @@ correlation.mcr <- function(x, method = c("pearson", "spearman", "kendall"), ...
     method        = "Passing-Bablok",
     intercept     = intercept_est,
     slope         = slope_est,
-    intercept_se  = NA_real_,
-    slope_se      = NA_real_,
-    cov_xy        = NA_real_,
+    intercept_se  = int_se,
+    slope_se      = slope_se,
+    cov_xy        = cov_xy,
     intercept_ci  = c(int_lower, int_upper),
     slope_ci      = c(ci_lower, ci_upper),
     sigma         = sigma,
     residuals     = residuals,
     lambda        = NA_real_,
+    k_adjustment  = K,
     n_slopes      = m,
     n             = n,
     conf.level    = conf.level
@@ -952,13 +1581,20 @@ correlation.mcr <- function(x, method = c("pearson", "spearman", "kendall"), ...
     stop("'weights' must be a character string or NULL.", call. = FALSE)
 
   # Built-in modes
-  if (weights %in% c("equal", "1/y", "1/y^2", "1/x", "1/x^2")) {
+  if (weights %in% c("equal", "1/y", "1/y^2", "1/x", "1/x^2",
+                     "constant_cv")) {
     w <- switch(weights,
       "equal" = rep(1, x$n),
-      "1/y"   = 1 / pmax(abs(x$reference), .Machine$double.eps),
-      "1/y^2" = 1 / pmax(x$reference^2, .Machine$double.eps),
-      "1/x"   = 1 / pmax(abs(x$candidate), .Machine$double.eps),
-      "1/x^2" = 1 / pmax(x$candidate^2, .Machine$double.eps)
+      "1/y"   = 1 / pmax(abs(x$candidate), .Machine$double.eps),
+      "1/y^2" = 1 / pmax(x$candidate^2, .Machine$double.eps),
+      "1/x"   = 1 / pmax(abs(x$reference), .Machine$double.eps),
+      "1/x^2" = 1 / pmax(x$reference^2, .Machine$double.eps),
+      "constant_cv" = {
+        if (any(x$reference <= 0))
+          stop("weights = \"constant_cv\" requires positive reference ",
+               "concentrations.", call. = FALSE)
+        1 / x$reference^2
+      }
     )
     return(w)
   }
@@ -972,28 +1608,57 @@ correlation.mcr <- function(x, method = c("pearson", "spearman", "kendall"), ...
     return(w)
   }
 
-  stop("'weights' must be one of 'equal', '1/y', '1/y^2', '1/x', '1/x^2',\n",
+  stop("'weights' must be one of 'equal', '1/y', '1/y^2', '1/x', '1/x^2', ",
+       "'constant_cv', 'precision_profile', 'residual',\n",
        "  a column name in data, or NULL.", call. = FALSE)
 }
 
 
 #' Regression analysis (S3 method)
 #'
-#' Perform regression analysis between the test method (X) and reference method (Y).
+#' Perform regression analysis with the reference/comparative method on the
+#' X-axis and the candidate/test method on the Y-axis.
 #' Supports five methods: Ordinary Least Squares (OLS), Weighted Least Squares (WLS),
 #' Deming regression, Weighted Deming regression, and Passing-Bablok regression.
 #'
 #' @param x          mcr object
 #' @param method     Regression method: "ols" (default), "wls", "deming", "wdeming", "pb"
 #' @param conf.level Confidence level, default 0.95
-#' @param lambda     Variance ratio for Deming regression (reference variance
-#'   divided by candidate variance), default 1
+#' @param lambda     Variance ratio for Deming regression (candidate/Y variance
+#'   divided by reference/X variance), or `"replicates"` to estimate it from
+#'   the summarized SD/n columns supplied to [mcr()]. Default 1.
 #' @param weights    Weights specification, default NULL (unweighted).
 #'   Character string for built-in modes: "equal", "1/y", "1/y^2", "1/x", "1/x^2",
-#'   or a column name in data containing non-negative weights.
-#'   For OLS: weights are passed to lm() when provided.
-#'   For WLS / Weighted Deming: weights are required (error if NULL).
-#'   For Deming / Passing-Bablok: weights are ignored (with a warning).
+#'   "constant_cv", "precision_profile", "residual", or a column name in data
+#'   containing non-negative weights. Constant-CV means exactly `1/x^2` for
+#'   WLS and Linnet's iterative fit for weighted Deming.
+#'   The residual model follows EP09c Appendix H: fit absolute residuals on
+#'   reference concentration and use the inverse squared fitted SD.
+#'   For OLS, non-residual weights are passed to lm(). WLS requires a weight
+#'   specification and is the only method supporting "residual". Weighted
+#'   Deming requires non-residual weights. Deming does not support weights;
+#'   Passing-Bablok ignores them with a warning.
+#' @param variance_models For precision-profile Deming, a two-element list
+#'   identifying `reference` and `candidate` variance models. Each is either a
+#'   `precision` object after [profile()] or a function of concentration that
+#'   returns positive finite variances.
+#' @param profile_components Precision-profile components for reference and
+#'   candidate methods; both default to `"total"`.
+#' @param ci_method Regression-parameter interval method. `"auto"` uses
+#'   analytic intervals for OLS/WLS, full-fit jackknife intervals for Deming
+#'   methods, and the Appendix I rank interval for Passing-Bablok. Explicit
+#'   Appendix K2 choices are `"bootstrap_percentile"` and
+#'   `"bootstrap_standard"`.
+#' @param bootstrap_replicates Number of paired Bootstrap resamples; at least
+#'   5000 when a Bootstrap interval is requested.
+#' @param seed Optional integer seed. The caller's random-number state is
+#'   restored after a seeded analysis.
+#' @param mdl Optional medical decision levels for which bias Bootstrap draws
+#'   are retained with the regression result.
+#' @param weight_iterations Number of residual-weight updates when
+#'   \code{weights = "residual"}; default 4, as recommended by EP09c.
+#' @param epsilon Convergence tolerance for constant-CV or precision-profile
+#'   Deming. NULL uses the underlying algorithm's default.
 #' @param ...        Additional arguments passed to lm (OLS/WLS only)
 #'
 #' @return Updated mcr object (invisible), results stored in $regression
@@ -1002,107 +1667,299 @@ correlation.mcr <- function(x, method = c("pearson", "spearman", "kendall"), ...
 #'   obj <- mcr(ivd_mcr_example, "sid", "test", "ref")
 #'   regression(obj, method = "ols")
 #'   regression(obj, method = "deming")
-#'   regression(obj, method = "pb")
 #' @export
 regression.mcr <- function(x,
                             method = c("ols", "wls", "deming", "wdeming", "pb"),
                             conf.level = 0.95, lambda = 1,
-                            weights = NULL, ...) {
-
-  if (!inherits(x, "mcr"))
-    stop("Input must be an 'mcr' object.")
-
-  method <- match.arg(method)
-
-  if (x$n < 3L)
-    stop("Need at least 3 complete pairs for regression, got ", x$n, ".")
-
-  # Parameter range validation
+                            weights = NULL, variance_models = NULL,
+                            profile_components = c(reference = "total",
+                                                   candidate = "total"),
+                            ci_method = c("auto", "analytic", "jackknife", "rank",
+                              "bootstrap_percentile", "bootstrap_standard"),
+                            bootstrap_replicates = 5000L, seed = NULL, mdl = NULL,
+                            weight_iterations = 4L,
+                            epsilon = NULL, ...) {
+  if (!inherits(x, "mcr")) stop("Input must be an 'mcr' object.")
+  method <- match.arg(method); ci_method <- match.arg(ci_method)
   if (!is.numeric(conf.level) || length(conf.level) != 1L ||
-      is.na(conf.level) || conf.level <= 0 || conf.level >= 1)
+      !is.finite(conf.level) || conf.level <= 0 || conf.level >= 1)
     stop("'conf.level' must be a single number in (0, 1).", call. = FALSE)
-  if (method %in% c("deming", "wdeming")) {
-    if (!is.numeric(lambda) || length(lambda) != 1L ||
-        is.na(lambda) || lambda <= 0)
-      stop("'lambda' must be a single positive number.", call. = FALSE)
-  }
+  if (!is.numeric(weight_iterations) || length(weight_iterations) != 1L ||
+      !is.finite(weight_iterations) || weight_iterations < 1L ||
+      weight_iterations != as.integer(weight_iterations))
+    stop("'weight_iterations' must be a positive integer.", call. = FALSE)
+  if (!is.null(mdl) && (!is.numeric(mdl) || any(!is.finite(mdl))))
+    stop("'mdl' must be NULL or a finite numeric vector.", call. = FALSE)
 
-  # Resolve weights
-  w <- .resolve_weights(x, weights)
-
-  # Dispatch by method
-  if (method == "ols") {
-    fit <- if (!is.null(w)) lm(x$reference ~ x$candidate, weights = w, ...)
-           else lm(x$reference ~ x$candidate, ...)
-    s <- summary(fit)
-    coefs <- coef(s)
-    t_val <- qt(1 - (1 - conf.level) / 2, df.residual(fit))
-
-    result <- list(
-      method       = "OLS",
-      intercept    = coefs[1L, 1L],
-      slope        = coefs[2L, 1L],
-      intercept_se = coefs[1L, 2L],
-      slope_se     = coefs[2L, 2L],
-      cov_xy       = vcov(fit)[1L, 2L],
-      intercept_ci = coefs[1L, 1L] + c(-1, 1) * t_val * coefs[1L, 2L],
-      slope_ci     = coefs[2L, 1L] + c(-1, 1) * t_val * coefs[2L, 2L],
-      sigma        = s$sigma,
-      r_squared    = s$r.squared,
-      residuals    = residuals(fit),
-      lambda       = NA_real_,
-      weights_spec = weights,
-      n            = x$n,
-      conf.level   = conf.level
-    )
-
-  } else if (method == "wls") {
-    if (is.null(w))
-      stop("'weights' must be provided for WLS. Use method = \"ols\" for unweighted regression.",
+  lambda_info <- NULL
+  replicate_mode <- identical(lambda, "replicates")
+  if (is.character(lambda) && !replicate_mode)
+    stop("'lambda' must be a positive number or \"replicates\".", call. = FALSE)
+  if (replicate_mode) {
+    if (!method %in% c("deming", "wdeming"))
+      stop("lambda = \"replicates\" is available only for Deming methods.",
            call. = FALSE)
-    fit <- lm(x$reference ~ x$candidate, weights = w, ...)
-    s <- summary(fit)
-    coefs <- coef(s)
-    t_val <- qt(1 - (1 - conf.level) / 2, df.residual(fit))
-
-    result <- list(
-      method       = "WLS",
-      intercept    = coefs[1L, 1L],
-      slope        = coefs[2L, 1L],
-      intercept_se = coefs[1L, 2L],
-      slope_se     = coefs[2L, 2L],
-      cov_xy       = vcov(fit)[1L, 2L],
-      intercept_ci = coefs[1L, 1L] + c(-1, 1) * t_val * coefs[1L, 2L],
-      slope_ci     = coefs[2L, 1L] + c(-1, 1) * t_val * coefs[2L, 2L],
-      sigma        = s$sigma,
-      r_squared    = s$r.squared,
-      residuals    = residuals(fit),
-      lambda       = NA_real_,
-      weights_spec = weights,
-      n            = x$n,
-      conf.level   = conf.level
-    )
-
-  } else if (method == "deming") {
-    if (!is.null(w))
-      stop("Weights are not supported for Deming regression. ",
-           "Use method = \"wdeming\" for weighted Deming.", call. = FALSE)
-    result <- .deming_fit(x$candidate, x$reference, lambda = lambda,
-                          conf.level = conf.level)
-
-  } else if (method == "wdeming") {
-    if (is.null(w))
-      stop("'weights' must be provided for Weighted Deming. ",
-           "Use method = \"deming\" for unweighted regression.", call. = FALSE)
-    result <- .wdeming_fit(x$candidate, x$reference, lambda = lambda,
-                           weights = w, conf.level = conf.level)
-    result$weights_spec <- weights
-
-  } else if (method == "pb") {
-    if (!is.null(w))
-      warning("Weights are ignored for Passing-Bablok regression.", call. = FALSE)
-    result <- .pb_fit(x$candidate, x$reference, conf.level = conf.level)
+    rep_data <- .replicate_lambda_data(x)
+    all_ref <- rep_data$x; all_cand <- rep_data$y; all_ids <- rep_data$id
+    all_complete_idx <- rep_data$complete_idx
+    lambda <- rep_data$lambda; lambda_info <- rep_data$metadata
+    lambda_info$estimate <- lambda
+  } else {
+    all_ref <- x$reference; all_cand <- x$candidate; all_ids <- x$id
+    all_complete_idx <- x$complete_idx
   }
+  if (method %in% c("deming", "wdeming") &&
+      (!is.numeric(lambda) || length(lambda) != 1L ||
+       !is.finite(lambda) || lambda <= 0))
+    stop("'lambda' must be a single positive number.", call. = FALSE)
+
+  minimum <- if (method == "pb") 5L else 3L
+  if (length(all_ref) < minimum)
+    stop("Need at least ", minimum, " complete pairs for regression, got ",
+         length(all_ref), ".", call. = FALSE)
+  ref_vals <- all_ref; cand_vals <- all_cand
+  ids <- all_ids; complete_idx <- all_complete_idx
+  n_selected <- length(ref_vals)
+
+  residual_weighting <- identical(weights, "residual")
+  constant_cv <- identical(weights, "constant_cv")
+  precision_profile <- identical(weights, "precision_profile")
+  if (residual_weighting && method != "wls")
+    stop("weights = \"residual\" is supported only for method = \"wls\".",
+         call. = FALSE)
+  if (precision_profile && method != "wdeming")
+    stop("weights = \"precision_profile\" requires method = \"wdeming\".",
+         call. = FALSE)
+  if (constant_cv && !method %in% c("wls", "wdeming"))
+    stop("weights = \"constant_cv\" requires WLS or weighted Deming.",
+         call. = FALSE)
+  if (replicate_mode && !is.null(weights) &&
+      !weights %in% c("constant_cv", "precision_profile"))
+    stop("Column and fixed observation weights cannot be combined with ",
+         "lambda = \"replicates\" after replicate aggregation.", call. = FALSE)
+
+  w <- NULL
+  if (!residual_weighting && !precision_profile && !constant_cv &&
+      !is.null(weights)) {
+    resolved <- .resolve_weights(x, weights)
+    if (replicate_mode)
+      stop("Observation weights cannot be mapped after replicate aggregation.",
+           call. = FALSE)
+    w <- resolved
+  }
+  if (constant_cv && method == "wls") {
+    if (any(ref_vals <= 0))
+      stop("Constant-CV WLS requires strictly positive reference concentrations.",
+           call. = FALSE)
+    w <- 1 / ref_vals^2
+  }
+
+  reference_profile <- candidate_profile <- NULL
+  if (precision_profile) {
+    if (!is.list(variance_models) || length(variance_models) != 2L)
+      stop("'variance_models' must be a list with reference and candidate models.",
+           call. = FALSE)
+    if (!is.null(names(variance_models)) &&
+        all(c("reference", "candidate") %in% names(variance_models))) {
+      reference_model <- variance_models$reference
+      candidate_model <- variance_models$candidate
+    } else {
+      reference_model <- variance_models[[1L]]
+      candidate_model <- variance_models[[2L]]
+    }
+    if (length(profile_components) == 1L)
+      profile_components <- rep(profile_components, 2L)
+    if (is.null(names(profile_components)))
+      names(profile_components) <- c("reference", "candidate")
+    if (!all(c("reference", "candidate") %in% names(profile_components)))
+      stop("'profile_components' must identify reference and candidate components.",
+           call. = FALSE)
+    reference_profile <- .profile_variance_function(
+      reference_model, profile_components[["reference"]], "Reference")
+    candidate_profile <- .profile_variance_function(
+      candidate_model, profile_components[["candidate"]], "Candidate")
+    if (!is.null(reference_profile$range) &&
+        any(ref_vals < reference_profile$range[1L] |
+            ref_vals > reference_profile$range[2L]))
+      warning("Reference concentrations extend beyond the fitted precision-profile range.",
+              call. = FALSE)
+    if (!is.null(candidate_profile$range) &&
+        any(cand_vals < candidate_profile$range[1L] |
+            cand_vals > candidate_profile$range[2L]))
+      warning("Candidate concentrations extend beyond the fitted precision-profile range.",
+              call. = FALSE)
+  }
+
+  fit_spec <- list(
+    method = method, x = ref_vals, y = cand_vals, id = ids, weights = w,
+    weights_mode = weights, lambda = if (method %in% c("deming", "wdeming"))
+      lambda else NA_real_, weight_iterations = as.integer(weight_iterations),
+    reference_fun = reference_profile$fun %||% NULL,
+    candidate_fun = candidate_profile$fun %||% NULL,
+    epsilon = epsilon %||% if (constant_cv) 1e-10 else 1e-8
+  )
+
+  residual_history <- residual_sd_model <- diagnostic <- NULL
+  if (method %in% c("ols", "wls")) {
+    if (method == "wls" && is.null(w) && !residual_weighting)
+      stop("'weights' must be provided for WLS.", call. = FALSE)
+    if (residual_weighting) {
+      fit <- stats::lm(cand_vals ~ ref_vals, ...)
+      residual_history <- data.frame(iteration = 0L,
+        intercept = unname(coef(fit)[1L]), slope = unname(coef(fit)[2L]))
+      for (iteration in seq_len(as.integer(weight_iterations))) {
+        residual_sd_model <- stats::lm(abs(stats::residuals(fit)) ~ ref_vals)
+        fitted_sd <- as.numeric(stats::fitted(residual_sd_model))
+        if (any(!is.finite(fitted_sd) | fitted_sd <= 0))
+          stop("Residual SD model produced non-positive or non-finite values.",
+               call. = FALSE)
+        w <- 1 / fitted_sd^2; fit_spec$weights <- w
+        fit <- stats::lm(cand_vals ~ ref_vals, weights = w, ...)
+        residual_history <- rbind(residual_history, data.frame(
+          iteration = iteration, intercept = unname(coef(fit)[1L]),
+          slope = unname(coef(fit)[2L])))
+      }
+    } else {
+      fit <- if (is.null(w)) stats::lm(cand_vals ~ ref_vals, ...)
+        else stats::lm(cand_vals ~ ref_vals, weights = w, ...)
+    }
+    s <- summary(fit); coefs <- coef(s); covariance <- stats::vcov(fit)
+    t_val <- stats::qt(1 - (1 - conf.level) / 2, stats::df.residual(fit))
+    result <- list(method = toupper(method), intercept = coefs[1L, 1L],
+      slope = coefs[2L, 1L], intercept_se = coefs[1L, 2L],
+      slope_se = coefs[2L, 2L], cov_xy = covariance[1L, 2L],
+      intercept_ci = coefs[1L, 1L] + c(-1, 1) * t_val * coefs[1L, 2L],
+      slope_ci = coefs[2L, 1L] + c(-1, 1) * t_val * coefs[2L, 2L],
+      sigma = s$sigma, r_squared = s$r.squared,
+      residuals = stats::residuals(fit), lambda = NA_real_)
+  } else if (method == "deming") {
+    if (!is.null(weights))
+      stop("Weights are not supported for unweighted Deming regression.",
+           call. = FALSE)
+    result <- .deming_fit(ref_vals, cand_vals, lambda, conf.level)
+  } else if (method == "wdeming") {
+    if (constant_cv) {
+      diagnostic <- .constant_cv_point(ref_vals, cand_vals, lambda,
+                                        fit_spec$epsilon)
+      coefficients <- diagnostic$coefficients
+      residuals <- cand_vals - coefficients[1L] - coefficients[2L] * ref_vals
+      result <- list(method = "Constant-CV Deming", intercept = coefficients[1L],
+        slope = coefficients[2L], sigma = sqrt(sum(diagnostic$weights * residuals^2) /
+          sum(diagnostic$weights) * n_selected / (n_selected - 2L)),
+        residuals = residuals, lambda = lambda,
+        latent_concentration = diagnostic$latent_concentration,
+        latent_reference = diagnostic$latent_reference,
+        latent_candidate = diagnostic$latent_candidate,
+        weights = diagnostic$weights, convergence = diagnostic$convergence)
+    } else if (precision_profile) {
+      diagnostic <- .precision_profile_point(ref_vals, cand_vals,
+        reference_profile$fun, candidate_profile$fun, fit_spec$epsilon)
+      coefficients <- diagnostic$coefficients
+      residuals <- cand_vals - coefficients[1L] - coefficients[2L] * ref_vals
+      result <- list(method = "Precision-profile Deming",
+        intercept = coefficients[1L], slope = coefficients[2L],
+        sigma = sqrt(sum(residuals^2) / (n_selected - 2L)),
+        residuals = residuals, lambda = lambda,
+        latent_concentration = diagnostic$latent_concentration,
+        fitted_candidate = diagnostic$fitted_candidate,
+        reference_variance = diagnostic$reference_variance,
+        candidate_variance = diagnostic$candidate_variance,
+        final_weights = list(reference = 1 / diagnostic$reference_variance,
+                             candidate = 1 / diagnostic$candidate_variance),
+        scaled_residuals = diagnostic$scaled_residuals,
+        convergence = diagnostic$convergence,
+        profile_sources = c(reference = reference_profile$source,
+                            candidate = candidate_profile$source),
+        profile_ranges = list(reference = reference_profile$range,
+                              candidate = candidate_profile$range))
+    } else {
+      if (is.null(w)) stop("'weights' must be provided for Weighted Deming.",
+                           call. = FALSE)
+      result <- .wdeming_fit(ref_vals, cand_vals, lambda, w, conf.level)
+    }
+  } else {
+    if (!is.null(weights))
+      warning("Weights are ignored for Passing-Bablok regression.", call. = FALSE)
+    result <- .pb_fit(ref_vals, cand_vals, conf.level)
+  }
+
+  resolved_ci <- if (ci_method == "auto") {
+    if (method %in% c("ols", "wls")) "analytic"
+    else if (method == "pb") "rank" else "jackknife"
+  } else ci_method
+  if (resolved_ci == "analytic" && !method %in% c("ols", "wls"))
+    stop("ci_method = \"analytic\" is available only for OLS/WLS.",
+         call. = FALSE)
+  if (resolved_ci == "rank" && method != "pb")
+    stop("ci_method = \"rank\" is available only for Passing-Bablok.",
+         call. = FALSE)
+
+  parameter_samples <- NULL; bootstrap <- NULL
+  if (resolved_ci == "jackknife") {
+    parameter_samples <- t(vapply(seq_len(n_selected), function(i)
+      tryCatch(.fit_point_spec(fit_spec, setdiff(seq_len(n_selected), i)),
+               error = function(e) c(intercept = NA_real_, slope = NA_real_)),
+      numeric(2)))
+    ok <- stats::complete.cases(parameter_samples)
+    if (sum(ok) < 3L) stop("Too few successful jackknife fits.", call. = FALSE)
+    parameter_samples <- parameter_samples[ok, , drop = FALSE]
+    nj <- nrow(parameter_samples)
+    center <- colMeans(parameter_samples)
+    covariance <- (nj - 1) / nj * crossprod(sweep(parameter_samples, 2L, center))
+    result$intercept_se <- sqrt(covariance[1L, 1L])
+    result$slope_se <- sqrt(covariance[2L, 2L])
+    result$cov_xy <- covariance[1L, 2L]
+    t_val <- stats::qt(1 - (1 - conf.level) / 2, n_selected - 2L)
+    result$intercept_ci <- result$intercept + c(-1, 1) * t_val * result$intercept_se
+    result$slope_ci <- result$slope + c(-1, 1) * t_val * result$slope_se
+  } else if (grepl("^bootstrap_", resolved_ci)) {
+    if (!is.numeric(bootstrap_replicates) || length(bootstrap_replicates) != 1L ||
+        !is.finite(bootstrap_replicates) || bootstrap_replicates < 5000L ||
+        bootstrap_replicates != as.integer(bootstrap_replicates))
+      stop("Bootstrap regression intervals require at least 5000 replicates.",
+           call. = FALSE)
+    bootstrap <- .bootstrap_regression(fit_spec, bootstrap_replicates, seed)
+    bootstrap$method <- resolved_ci
+    parameter_samples <- bootstrap$samples
+    covariance <- stats::cov(parameter_samples)
+    result$intercept_se <- sqrt(covariance[1L, 1L])
+    result$slope_se <- sqrt(covariance[2L, 2L])
+    result$cov_xy <- covariance[1L, 2L]
+    alpha <- (1 - conf.level) / 2
+    if (resolved_ci == "bootstrap_percentile") {
+      result$intercept_ci <- as.numeric(stats::quantile(parameter_samples[, 1L],
+        c(alpha, 1 - alpha), names = FALSE))
+      result$slope_ci <- as.numeric(stats::quantile(parameter_samples[, 2L],
+        c(alpha, 1 - alpha), names = FALSE))
+    } else {
+      t_val <- stats::qt(1 - alpha, n_selected - 2L)
+      result$intercept_ci <- result$intercept + c(-1, 1) * t_val * result$intercept_se
+      result$slope_ci <- result$slope + c(-1, 1) * t_val * result$slope_se
+    }
+    if (length(mdl))
+      bootstrap$bias_samples <- outer(parameter_samples[, 2L], mdl, `*`) +
+        parameter_samples[, 1L] -
+        matrix(mdl, nrow(parameter_samples), length(mdl), byrow = TRUE)
+  }
+
+  result$weights_spec <- weights
+  result$weights <- result[["weights", exact = TRUE]] %||% w
+  result$residual_sd_coefficients <- if (residual_weighting)
+    unname(coef(residual_sd_model)) else NULL
+  result$residual_weight_history <- residual_history
+  result$weight_iterations <- if (residual_weighting)
+    as.integer(weight_iterations) else NULL
+  result$n <- n_selected; result$conf.level <- conf.level
+  result$ci_method <- resolved_ci; result$ci_method_requested <- ci_method
+  result$parameter_samples <- parameter_samples
+  result$bootstrap <- bootstrap
+  result$bootstrap_replicates <- if (is.null(bootstrap)) NULL else bootstrap$requested
+  result$seed <- if (is.null(bootstrap)) NULL else seed
+  result$lambda_metadata <- lambda_info
+  result$replicate_aggregation <- replicate_mode
+  result$complete_idx <- complete_idx
+  result$x_vals <- ref_vals; result$y_vals <- cand_vals
+  result$fit_spec <- fit_spec
 
   x$regression <- structure(result, class = "mcr_regression")
   print(x$regression)
@@ -1118,6 +1975,8 @@ regression.mcr <- function(x,
 #' @param x      mcr object
 #' @param method Outlier detection method: "grubbs" (default), "esd", "dixon", "iqr"
 #' @param type   Data type to compute: "difference" (default) or "percent" (percent difference)
+#' @param percent_denominator Denominator for percent differences: reference
+#'   (default), pair mean, or candidate.
 #' @param alpha  Significance level, default 0.05 (Grubbs/ESD/Dixon only)
 #' @param coef   IQR multiplier, default 1.5 (IQR only)
 #' @param ...    Additional arguments passed to esd_test / dixon_test
@@ -1131,6 +1990,7 @@ regression.mcr <- function(x,
 #' @export
 outlier.mcr <- function(x, method = c("grubbs", "esd", "dixon", "iqr"),
                          type = c("difference", "percent"),
+                         percent_denominator = c("reference", "mean", "candidate"),
                          alpha = 0.05, coef = 1.5, ...) {
 
   if (!inherits(x, "mcr"))
@@ -1138,6 +1998,7 @@ outlier.mcr <- function(x, method = c("grubbs", "esd", "dixon", "iqr"),
 
   method <- match.arg(method)
   type   <- match.arg(type)
+  percent_denominator <- match.arg(percent_denominator)
 
   if (x$n < 3L)
     stop("Need at least 3 complete pairs for outlier detection, got ", x$n, ".")
@@ -1147,9 +2008,16 @@ outlier.mcr <- function(x, method = c("grubbs", "esd", "dixon", "iqr"),
     d     <- x$candidate - x$reference
     label <- sprintf("Difference (%s - %s)", x$candidate_name, x$reference_name)
   } else {
-    d     <- (x$candidate - x$reference) / .safe_div(x$reference) * 100
+    denominator <- switch(percent_denominator,
+      reference = x$reference,
+      mean = (x$candidate + x$reference) / 2,
+      candidate = x$candidate)
+    d <- (x$candidate - x$reference) / .safe_div(denominator) * 100
+    denominator_label <- switch(percent_denominator,
+      reference = x$reference_name, mean = "pair mean",
+      candidate = x$candidate_name)
     label <- sprintf("Percent diff ((%s - %s) / %s * 100)",
-                     x$candidate_name, x$reference_name, x$reference_name)
+                     x$candidate_name, x$reference_name, denominator_label)
   }
 
   # Call outliers_test (requires data.frame + column name)
@@ -1179,6 +2047,7 @@ outlier.mcr <- function(x, method = c("grubbs", "esd", "dixon", "iqr"),
   result <- structure(list(
     method     = method,
     data_type  = type,
+    percent_denominator = if (type == "percent") percent_denominator else NULL,
     data_label = label,
     n_out      = n_out,
     indices    = orig_rows,
@@ -1205,30 +2074,64 @@ outlier.mcr <- function(x, method = c("grubbs", "esd", "dixon", "iqr"),
 #'                    "ratio" or "percent"
 #' @param x_axis      X-axis: "mean" (average of the two methods, default), "candidate" (test method values),
 #'                    "reference" (reference method values)
+#' @param percent_denominator Denominator used when \code{type = "percent"}:
+#'                    "reference" (default), "mean" (average of candidate and
+#'                    reference), or "candidate". This is independent of
+#'                    \code{x_axis}.
 #' @param agree.level Agreement level for limits of agreement, default 0.95 (i.e., 95% LoA)
 #' @param conf.level  Confidence level for LoA confidence intervals, default 0.95
+#' @param method      Estimation method: "parametric" uses the mean, its t
+#'                    confidence interval, the standard deviation, and parametric
+#'                    limits of agreement; "nonparametric" uses the median, an
+#'                    exact sign-test order-statistic interval, empirical limits,
+#'                    and percentile Bootstrap confidence intervals for the limits.
+#'                    "hodges_lehmann" uses the Walsh-average pseudomedian and
+#'                    an uncorrected Wilcoxon/Tukey interval; its LoA remain
+#'                    empirical quantiles with percentile Bootstrap intervals.
+#' @param median_ci_method For the ordinary nonparametric median, either the
+#'                    conservative order-statistic interval (default) or the
+#'                    EP09c continuous-rank normal approximation with linear
+#'                    interpolation between adjacent order statistics.
+#' @param bootstrap_replicates Number of Bootstrap resamples for the nonparametric method,
+#'                    default 5000. Must be at least 100.
+#' @param seed         Optional integer random seed for reproducible Bootstrap intervals.
 #' @param ...         Additional arguments
 #'
-#' @return Updated mcr object (invisible), results stored in $bland_altman
+#' @return Updated mcr object (invisible), with results stored in $bland_altman.
+#' The result records the selected method, its centre estimate and
+#' \code{center_ci}. Method-specific aliases are \code{mean_diff_ci} for the
+#' parametric mean and \code{median_diff_ci} for the nonparametric median.
+#' The original \code{mean_diff} and \code{sd_diff} fields are retained for
+#' compatibility.
 #'
 #' @examples
 #'   obj <- mcr(ivd_mcr_example, "sid", "test", "ref")
 #'   bland_altman(obj)
 #'   bland_altman(obj, type = "ratio")
 #'   bland_altman(obj, type = "percent", x_axis = "reference")
+#'   bland_altman(obj, type = "percent", x_axis = "mean",
+#'                 percent_denominator = "mean")
 #' @export
 bland_altman.mcr <- function(x, type = c("difference", "ratio", "percent"),
                               x_axis = c("mean", "candidate", "reference"),
-                              agree.level = 0.95, conf.level = 0.95, ...) {
+                              percent_denominator = c("reference", "mean", "candidate"),
+                              agree.level = 0.95, conf.level = 0.95,
+                              method = c("parametric", "nonparametric",
+                                         "hodges_lehmann"),
+                              median_ci_method = c("order_statistic", "interpolated"),
+                              bootstrap_replicates = 5000L, seed = NULL, ...) {
 
   if (!inherits(x, "mcr"))
     stop("Input must be an 'mcr' object.")
 
   type   <- match.arg(type)
   x_axis <- match.arg(x_axis)
+  percent_denominator <- match.arg(percent_denominator)
+  method <- match.arg(method)
+  median_ci_method <- match.arg(median_ci_method)
 
-  if (x$n < 3L)
-    stop("Need at least 3 complete pairs for Bland-Altman analysis, got ", x$n, ".")
+  candidate <- x$candidate
+  reference <- x$reference
 
   # Parameter range validation
   if (!is.numeric(agree.level) || length(agree.level) != 1L ||
@@ -1237,43 +2140,128 @@ bland_altman.mcr <- function(x, type = c("difference", "ratio", "percent"),
   if (!is.numeric(conf.level) || length(conf.level) != 1L ||
       is.na(conf.level) || conf.level <= 0 || conf.level >= 1)
     stop("'conf.level' must be a single number in (0, 1).", call. = FALSE)
+  if (!is.numeric(bootstrap_replicates) || length(bootstrap_replicates) != 1L ||
+      is.na(bootstrap_replicates) || bootstrap_replicates < 100 || bootstrap_replicates != as.integer(bootstrap_replicates))
+    stop("'bootstrap_replicates' must be an integer of at least 100.", call. = FALSE)
+  if (!is.null(seed) && (!is.numeric(seed) || length(seed) != 1L ||
+      !is.finite(seed) || seed != as.integer(seed)))
+    stop("'seed' must be NULL or a single finite integer.", call. = FALSE)
 
   # Compute x-axis
-  means <- (x$candidate + x$reference) / 2
+  means <- (candidate + reference) / 2
   x_vals <- switch(x_axis,
     mean      = means,
-    candidate = x$candidate,
-    reference = x$reference
+    candidate = candidate,
+    reference = reference
   )
 
   # Compute y-axis
+  percent_base <- switch(percent_denominator,
+    reference = reference,
+    mean      = means,
+    candidate = candidate
+  )
   y_vals <- switch(type,
-    difference = x$candidate - x$reference,
-    ratio      = x$candidate / .safe_div(x$reference),
-    percent    = (x$candidate - x$reference) / .safe_div(x$reference) * 100
+    difference = candidate - reference,
+    ratio      = candidate / .safe_div(reference),
+    percent    = (candidate - reference) / .safe_div(percent_base) * 100
   )
 
   # Limits of agreement
   n <- length(y_vals)
   mean_diff <- mean(y_vals)
   sd_diff   <- sd(y_vals)
-  z_agree   <- qnorm(1 - (1 - agree.level) / 2)
+  center_ranks <- NULL
+  if (method == "parametric") {
+    center <- mean_diff; z_agree <- qnorm(1 - (1 - agree.level) / 2)
+    t_val <- qt(1 - (1 - conf.level) / 2, n - 1)
+    center_ci <- center + c(-1, 1) * t_val * sd_diff / sqrt(n)
+    center_ci_coverage <- conf.level
+    loa_lower <- center - z_agree * sd_diff; loa_upper <- center + z_agree * sd_diff
+    se_loa <- sqrt(sd_diff^2 * (1 / n + z_agree^2 / (2 * (n - 1))))
+    loa_lower_ci <- c(loa_lower - t_val * se_loa, loa_lower + t_val * se_loa)
+    loa_upper_ci <- c(loa_upper - t_val * se_loa, loa_upper + t_val * se_loa)
+  } else if (method == "nonparametric") {
+    center <- median(y_vals)
+    sorted_y <- sort(y_vals)
+    if (median_ci_method == "order_statistic") {
+      # Narrowest symmetric sign-test interval meeting the requested coverage.
+      candidate_ranks <- seq_len(floor((n + 1L) / 2L))
+      coverages <- 1 - 2 * stats::pbinom(candidate_ranks - 1L, n, 0.5)
+      eligible <- candidate_ranks[coverages >= conf.level]
+      if (length(eligible)) {
+        lower_rank <- max(eligible); upper_rank <- n - lower_rank + 1L
+        center_ci <- c(sorted_y[lower_rank], sorted_y[upper_rank])
+        center_ci_coverage <- coverages[lower_rank]
+        center_ranks <- c(lower = lower_rank, upper = upper_rank)
+      } else {
+        center_ci <- range(y_vals); center_ci_coverage <- 1 - 2^(1 - n)
+        center_ranks <- c(lower = 1, upper = n)
+        warning("The requested nonparametric median confidence level cannot be ",
+                "attained with n = ", n, "; using the full observed range ",
+                "(actual coverage ", signif(center_ci_coverage, 4), ").",
+                call. = FALSE)
+      }
+    } else {
+      z_ci <- stats::qnorm(1 - (1 - conf.level) / 2)
+      continuous <- c(lower = (n + 1 - z_ci * sqrt(n)) / 2,
+                      upper = (n + 1 + z_ci * sqrt(n)) / 2)
+      interpolate_order <- function(rank) {
+        rank <- min(max(rank, 1), n)
+        lo <- floor(rank); hi <- ceiling(rank)
+        if (lo == hi) return(sorted_y[lo])
+        sorted_y[lo] + (rank - lo) * (sorted_y[hi] - sorted_y[lo])
+      }
+      center_ci <- vapply(continuous, interpolate_order, numeric(1))
+      center_ci_coverage <- conf.level
+      center_ranks <- continuous
+    }
+    probs <- c((1 - agree.level) / 2, 1 - (1 - agree.level) / 2)
+    loa_lower <- as.numeric(quantile(y_vals, probs[1L], names = FALSE, type = 7, na.rm = TRUE))
+    loa_upper <- as.numeric(quantile(y_vals, probs[2L], names = FALSE, type = 7, na.rm = TRUE))
+  } else {
+    hl_test <- suppressWarnings(stats::wilcox.test(
+      y_vals, conf.int = TRUE, conf.level = conf.level,
+      exact = FALSE, correct = FALSE
+    ))
+    # wilcox.test computes the Walsh-average pseudomedian and the Tukey
+    # interval under the same no-continuity-correction normal approximation.
+    center <- unname(hl_test$estimate)
+    center_ci <- as.numeric(hl_test$conf.int)
+    center_ci_coverage <- conf.level
+    probs <- c((1 - agree.level) / 2, 1 - (1 - agree.level) / 2)
+    loa_lower <- as.numeric(quantile(y_vals, probs[1L], names = FALSE, type = 7, na.rm = TRUE))
+    loa_upper <- as.numeric(quantile(y_vals, probs[2L], names = FALSE, type = 7, na.rm = TRUE))
+  }
 
-  loa_lower <- mean_diff - z_agree * sd_diff
-  loa_upper <- mean_diff + z_agree * sd_diff
-
-  # LoA confidence interval (Bland & Altman 1999)
-  se_loa <- sqrt(sd_diff^2 * (1 / n + z_agree^2 / (2 * (n - 1))))
-  t_val  <- qt(1 - (1 - conf.level) / 2, n - 1)
-
-  loa_lower_ci <- c(loa_lower - t_val * se_loa, loa_lower + t_val * se_loa)
-  loa_upper_ci <- c(loa_upper - t_val * se_loa, loa_upper + t_val * se_loa)
+  if (method != "parametric") {
+    oldseed <- if (exists(".Random.seed", .GlobalEnv, inherits = FALSE)) get(".Random.seed", .GlobalEnv) else NULL
+    if (!is.null(seed)) set.seed(as.integer(seed))
+    boots <- replicate(as.integer(bootstrap_replicates), {
+      yy <- sample(y_vals, n, replace = TRUE)
+      quantile(yy, probs, names = FALSE, type = 7, na.rm = TRUE)
+    })
+    if (!is.null(seed)) { if (is.null(oldseed)) rm(".Random.seed", envir = .GlobalEnv) else assign(".Random.seed", oldseed, envir = .GlobalEnv) }
+    a <- (1 - conf.level) / 2
+    loa_lower_ci <- as.numeric(quantile(boots[1L, ], c(a, 1 - a), names = FALSE, na.rm = TRUE))
+    loa_upper_ci <- as.numeric(quantile(boots[2L, ], c(a, 1 - a), names = FALSE, na.rm = TRUE))
+  }
 
   # Labels
   y_label <- switch(type,
     difference = sprintf("%s - %s", x$candidate_name, x$reference_name),
     ratio      = sprintf("%s / %s", x$candidate_name, x$reference_name),
-    percent    = sprintf("(%s - %s) / %s * 100", x$candidate_name, x$reference_name, x$reference_name)
+    percent    = switch(percent_denominator,
+      reference = sprintf("(%s - %s) / %s * 100",
+                          x$candidate_name, x$reference_name,
+                          x$reference_name),
+      mean = sprintf("(%s - %s) / mean(%s, %s) * 100",
+                     x$candidate_name, x$reference_name,
+                     x$candidate_name, x$reference_name),
+      candidate = sprintf("(%s - %s) / %s * 100",
+                          x$candidate_name, x$reference_name,
+                          x$candidate_name)
+    )
   )
   x_label <- switch(x_axis,
     mean      = sprintf("Mean of %s and %s", x$candidate_name, x$reference_name),
@@ -1285,9 +2273,28 @@ bland_altman.mcr <- function(x, type = c("difference", "ratio", "percent"),
   result <- list(
     type        = type,
     x_axis      = x_axis,
+    percent_denominator = if (type == "percent")
+      percent_denominator else NULL,
     n           = n,
     mean_diff   = mean_diff,
     sd_diff     = sd_diff,
+    median_diff = median(y_vals),
+    center      = center,
+    center_estimand = switch(method, parametric = "mean",
+      nonparametric = "median", hodges_lehmann = "Hodges-Lehmann pseudomedian"),
+    center_ci   = setNames(center_ci, c("lower", "upper")),
+    center_ci_coverage = center_ci_coverage,
+    center_ci_ranks = center_ranks,
+    mean_diff_ci = if (method == "parametric")
+      setNames(center_ci, c("lower", "upper")) else NULL,
+    median_diff_ci = if (method == "nonparametric")
+      setNames(center_ci, c("lower", "upper")) else NULL,
+    median_ci_method = if (method == "nonparametric") median_ci_method else NULL,
+    hl_estimate = if (method == "hodges_lehmann") center else NULL,
+    hl_ci = if (method == "hodges_lehmann")
+      setNames(center_ci, c("lower", "upper")) else NULL,
+    method      = method,
+    bootstrap_replicates = if (method != "parametric") as.integer(bootstrap_replicates) else NULL,
     loa         = c(lower = loa_lower, upper = loa_upper),
     loa_ci      = list(
       lower = loa_lower_ci,
@@ -1295,6 +2302,7 @@ bland_altman.mcr <- function(x, type = c("difference", "ratio", "percent"),
     ),
     agree.level = agree.level,
     conf.level  = conf.level,
+    complete_idx = x$complete_idx,
     y_label     = y_label,
     x_label     = x_label,
     x_vals      = x_vals,   # for plot
@@ -1306,20 +2314,53 @@ bland_altman.mcr <- function(x, type = c("difference", "ratio", "percent"),
 }
 
 
+# Resolve joint regression-parameter uncertainty for predict() and bias().
+.regression_interval_samples <- function(rg, ci_method, bootstrap_replicates,
+                                         seed) {
+  resolved <- if (ci_method == "auto") {
+    if (identical(rg$method, "Passing-Bablok")) "bootstrap_percentile"
+    else rg$ci_method %||% "analytic"
+  } else ci_method
+  if (!grepl("^bootstrap_", resolved))
+    return(list(method = resolved, samples = NULL, bootstrap = NULL))
+  if (!is.numeric(bootstrap_replicates) || length(bootstrap_replicates) != 1L ||
+      !is.finite(bootstrap_replicates) || bootstrap_replicates < 5000L ||
+      bootstrap_replicates != as.integer(bootstrap_replicates))
+    stop("Bootstrap intervals require at least 5000 replicates.", call. = FALSE)
+  cached <- rg$bootstrap
+  reusable <- !is.null(cached) && identical(cached$method, resolved) &&
+    cached$requested >= bootstrap_replicates &&
+    (is.null(seed) || identical(cached$seed, seed))
+  boot <- if (reusable) cached else
+    .bootstrap_regression(rg$fit_spec, bootstrap_replicates, seed)
+  boot$method <- resolved
+  list(method = resolved, samples = boot$samples, bootstrap = boot)
+}
+
+
 #' Predict (S3 method) -- predict based on regression results
 #'
 #' Predict values based on stored regression results.
 #'
 #' @param object     mcr object (must call regression() first)
-#' @param newdata    data.frame containing predictor variables. If provided, candidate and
-#'                   reference are treated as column names in newdata.
-#' @param candidate  Predictor variable. When newdata is not NULL, it is a column name (character) in newdata;
-#'                   when newdata is NULL, it is a numeric vector; if also NULL, uses original data.
-#' @param reference  Predictor for inverse prediction (only used when inverse=TRUE). Usage same as candidate.
-#' @param inverse    Whether to perform inverse prediction (reference to candidate), default FALSE.
+#' @param newdata    Data frame containing input values. If provided,
+#'                   reference or candidate names a column in it.
+#' @param reference  Reference-method input for forward prediction. With
+#'                   newdata, a column name; otherwise a numeric vector.
+#'                   If NULL, uses the original reference values.
+#' @param candidate  Candidate-method input for inverse prediction. With
+#'                   newdata, a column name; otherwise a numeric vector.
+#'                   If NULL, uses the original candidate values.
+#' @param inverse    If FALSE, predict candidate from reference. If TRUE,
+#'                   algebraically predict reference from candidate.
 #' @param interval   Interval type: "none" (default), "confidence", "prediction", "both".
 #'                   Only forward prediction (inverse=FALSE) supports intervals.
 #' @param conf.level Confidence level, default 0.95
+#' @param ci_method Parameter-uncertainty method. `"auto"` reuses the stored
+#'   regression method except that Passing-Bablok uses percentile Bootstrap.
+#' @param bootstrap_replicates Number of paired Bootstrap resamples; at least
+#'   5000 when a Bootstrap method is used.
+#' @param seed Optional integer seed.
 #' @param ...        Additional arguments
 #'
 #' @return data.frame containing predicted values and (if requested) interval bounds
@@ -1327,16 +2368,19 @@ bland_altman.mcr <- function(x, type = c("difference", "ratio", "percent"),
 #' @examples
 #'   obj <- mcr(ivd_mcr_example, "sid", "test", "ref")
 #'   obj <- regression(obj, method = "ols")
-#'   predict(obj, candidate = c(40, 50, 60))
-#'   predict(obj, candidate = c(40, 50, 60), interval = "both")
-#'   predict(obj, newdata = data.frame(xx = c(40, 50)), candidate = "xx")
+#'   predict(obj, reference = c(40, 50, 60))
+#'   predict(obj, reference = c(40, 50, 60), interval = "both")
+#'   predict(obj, newdata = data.frame(xx = c(40, 50)), reference = "xx")
 #'   predict(obj, inverse = TRUE)  # Inverse prediction on original data
 #' @export
 predict.mcr <- function(object, newdata = NULL,
-                         candidate = NULL, reference = NULL,
+                         reference = NULL, candidate = NULL,
                          inverse = FALSE,
                          interval = c("none", "confidence", "prediction", "both"),
-                         conf.level = 0.95, ...) {
+                         conf.level = 0.95,
+                         ci_method = c("auto", "analytic", "jackknife", "rank",
+                           "bootstrap_percentile", "bootstrap_standard"),
+                         bootstrap_replicates = 5000L, seed = NULL, ...) {
 
   if (!inherits(object, "mcr"))
     stop("Input must be an 'mcr' object.")
@@ -1345,6 +2389,7 @@ predict.mcr <- function(object, newdata = NULL,
 
   rg <- object$regression
   interval <- match.arg(interval)
+  ci_method <- match.arg(ci_method)
 
   # Determine input values
   newdata_provided <- !is.null(newdata)
@@ -1355,58 +2400,80 @@ predict.mcr <- function(object, newdata = NULL,
       stop("'newdata' must be a data.frame.")
   }
 
-  # Inverse prediction (reference to candidate)
+  # Inverse prediction (candidate to reference)
   if (inverse) {
     if (abs(rg$slope) < .Machine$double.eps)
       stop("Slope is near zero; cannot perform inverse prediction.")
 
     if (newdata_provided) {
-      ref_col <- if (!is.null(reference)) reference else object$reference_name
-      if (!ref_col %in% names(newdata))
-        stop("Column '", ref_col, "' not found in newdata.")
-      ref_vals <- newdata[[ref_col]]
+      cand_col <- if (!is.null(candidate)) candidate else object$candidate_name
+      if (!cand_col %in% names(newdata))
+        stop("Column '", cand_col, "' not found in newdata.")
+      cand_vals <- newdata[[cand_col]]
     } else {
-      ref_vals <- if (!is.null(reference)) reference else object$reference
+      cand_vals <- if (!is.null(candidate)) candidate else object$candidate
     }
 
-    cand_pred <- (ref_vals - rg$intercept) / rg$slope
-    result <- data.frame(reference = ref_vals, cand_pred = cand_pred)
+    ref_pred <- (cand_vals - rg$intercept) / rg$slope
+    result <- data.frame(candidate = cand_vals, reference_pred = ref_pred)
 
     return(result)
   }
 
-  # Forward prediction (candidate to reference)
+  # Forward prediction (reference to candidate)
   if (newdata_provided) {
-    cand_col <- if (!is.null(candidate)) candidate else object$candidate_name
-    if (!cand_col %in% names(newdata))
-      stop("Column '", cand_col, "' not found in newdata.")
-    cand_vals <- newdata[[cand_col]]
+    ref_col <- if (!is.null(reference)) reference else object$reference_name
+    if (!ref_col %in% names(newdata))
+      stop("Column '", ref_col, "' not found in newdata.")
+    ref_vals <- newdata[[ref_col]]
   } else {
-    cand_vals <- if (!is.null(candidate)) candidate else object$candidate
+    ref_vals <- if (!is.null(reference)) reference else object$reference
   }
 
-  if (!is.numeric(cand_vals))
+  if (!is.numeric(ref_vals))
     stop("Input values must be numeric.")
 
-  pred <- rg$intercept + rg$slope * cand_vals
-  result <- data.frame(candidate = cand_vals, ref_pred = pred)
+  pred <- rg$intercept + rg$slope * ref_vals
+  result <- data.frame(reference = ref_vals, candidate_pred = pred)
 
-  if (interval != "none" && !is.na(rg$slope_se) && is.finite(rg$slope_se)) {
+  if (interval != "none") {
     n <- rg$n
-    se_fit <- sqrt(rg$intercept_se^2 +
-                   cand_vals^2 * rg$slope_se^2 +
-                   2 * cand_vals * rg$cov_xy)
+    uncertainty <- .regression_interval_samples(
+      rg, ci_method, bootstrap_replicates, seed)
     t_val <- qt(1 - (1 - conf.level) / 2, n - 2)
 
+    if (!is.null(uncertainty$samples)) {
+      draws <- outer(uncertainty$samples[, 2L], ref_vals, `*`) +
+        uncertainty$samples[, 1L]
+      se_fit <- apply(draws, 2L, stats::sd)
+    } else {
+      if (is.null(rg$slope_se) || !is.finite(rg$slope_se))
+        stop("The regression object does not contain usable parameter uncertainty.",
+             call. = FALSE)
+      se_fit <- sqrt(pmax(0, rg$intercept_se^2 +
+                     ref_vals^2 * rg$slope_se^2 +
+                     2 * ref_vals * rg$cov_xy))
+    }
+
     if (interval %in% c("confidence", "both")) {
-      result$ci_lower <- pred - t_val * se_fit
-      result$ci_upper <- pred + t_val * se_fit
+      if (identical(uncertainty$method, "bootstrap_percentile")) {
+        alpha <- (1 - conf.level) / 2
+        limits <- vapply(seq_len(ncol(draws)), function(j)
+          stats::quantile(draws[, j], c(alpha, 1 - alpha), names = FALSE),
+          numeric(2))
+        result$ci_lower <- limits[1L, ]; result$ci_upper <- limits[2L, ]
+      } else {
+        result$ci_lower <- pred - t_val * se_fit
+        result$ci_upper <- pred + t_val * se_fit
+      }
     }
     if (interval %in% c("prediction", "both")) {
       se_pred <- sqrt(se_fit^2 + rg$sigma^2)
       result$pi_lower <- pred - t_val * se_pred
       result$pi_upper <- pred + t_val * se_pred
     }
+    attr(result, "ci_method") <- uncertainty$method
+    attr(result, "bootstrap") <- uncertainty$bootstrap
   }
 
   result
@@ -1416,18 +2483,23 @@ predict.mcr <- function(object, newdata = NULL,
 #' Bias analysis (S3 method) -- estimate bias at given medical decision levels
 #'
 #' Compute bias at specified medical decision levels (MDL) based on stored regression results:
-#'   bias = candidate - predicted_reference
-#'        = x0 - (intercept + slope * x0)
-#'        = -intercept + (1 - slope) * x0
+#'   bias = predicted_candidate - reference
+#'        = (intercept + slope * x0) - x0
+#'        = intercept + (slope - 1) * x0
 #'
-#' Bias is the difference between the candidate method value and the estimated reference method
-#' value; a positive value indicates the candidate method is higher.
+#' Bias follows the conventional candidate-minus-reference direction; a
+#' positive value indicates that the candidate method is higher.
 #'
 #' @param x        mcr object (must call regression() first)
-#' @param mdl      Medical decision levels (numeric vector), i.e., values of the test method
+#' @param mdl      Medical decision levels (numeric vector) on the reference/X scale
 #' @param level    Confidence level, default 0.95
 #' @param interval Interval type: "" (point estimate, default), "confidence" (confidence interval),
 #'                 "prediction" (prediction interval), "both" (confidence + prediction)
+#' @param ci_method Parameter-uncertainty method. `"auto"` uses percentile
+#'   Bootstrap for Passing-Bablok and otherwise reuses the regression method.
+#' @param bootstrap_replicates Number of paired Bootstrap resamples; at least
+#'   5000 when a Bootstrap method is used.
+#' @param seed Optional integer seed.
 #' @param ...      Additional arguments (currently unused).
 #'
 #' @return Updated mcr object (invisible), results stored in $bias
@@ -1440,6 +2512,9 @@ predict.mcr <- function(object, newdata = NULL,
 #' @export
 bias.mcr <- function(x, mdl, level = 0.95,
                       interval = c("", "confidence", "prediction", "both"),
+                      ci_method = c("auto", "analytic", "jackknife", "rank",
+                        "bootstrap_percentile", "bootstrap_standard"),
+                      bootstrap_replicates = 5000L, seed = NULL,
                       ...) {
 
   if (!inherits(x, "mcr"))
@@ -1449,6 +2524,7 @@ bias.mcr <- function(x, mdl, level = 0.95,
 
   rg <- x$regression
   interval <- match.arg(interval)
+  ci_method <- match.arg(ci_method)
   use_interval <- interval != ""
 
   if (missing(mdl) || is.null(mdl))
@@ -1456,24 +2532,43 @@ bias.mcr <- function(x, mdl, level = 0.95,
   if (!is.numeric(mdl))
     stop("'mdl' must be numeric.")
 
-  # Compute bias: bias = candidate - predicted_reference
-  pred_ref <- rg$intercept + rg$slope * mdl
-  bias_val <- mdl - pred_ref  # = -intercept + (1 - slope) * mdl
+  # Compute bias: predicted candidate - reference
+  pred_candidate <- rg$intercept + rg$slope * mdl
+  bias_val <- pred_candidate - mdl
 
   result <- data.frame(mdl = mdl, bias = bias_val)
 
   # Interval estimation
-  if (use_interval && !is.na(rg$slope_se) && is.finite(rg$slope_se)) {
+  uncertainty <- NULL
+  if (use_interval) {
     n <- rg$n
-    # Var(bias) = Var(intercept) + mdl² * Var(slope) + 2 * mdl * Cov(i,s)
-    se_bias <- sqrt(rg$intercept_se^2 +
-                    mdl^2 * rg$slope_se^2 +
-                    2 * mdl * rg$cov_xy)
+    uncertainty <- .regression_interval_samples(
+      rg, ci_method, bootstrap_replicates, seed)
+    if (!is.null(uncertainty$samples)) {
+      draws <- outer(uncertainty$samples[, 2L], mdl, `*`) +
+        uncertainty$samples[, 1L] -
+        matrix(mdl, nrow(uncertainty$samples), length(mdl), byrow = TRUE)
+      se_bias <- apply(draws, 2L, stats::sd)
+    } else {
+      if (is.null(rg$slope_se) || !is.finite(rg$slope_se))
+        stop("The regression object does not contain usable parameter uncertainty.",
+             call. = FALSE)
+      se_bias <- sqrt(pmax(0, rg$intercept_se^2 +
+                      mdl^2 * rg$slope_se^2 + 2 * mdl * rg$cov_xy))
+    }
     t_val <- qt(1 - (1 - level) / 2, n - 2)
 
     if (interval %in% c("confidence", "both")) {
-      result$ci_lower <- bias_val - t_val * se_bias
-      result$ci_upper <- bias_val + t_val * se_bias
+      if (identical(uncertainty$method, "bootstrap_percentile")) {
+        alpha <- (1 - level) / 2
+        limits <- vapply(seq_len(ncol(draws)), function(j)
+          stats::quantile(draws[, j], c(alpha, 1 - alpha), names = FALSE),
+          numeric(2))
+        result$ci_lower <- limits[1L, ]; result$ci_upper <- limits[2L, ]
+      } else {
+        result$ci_lower <- bias_val - t_val * se_bias
+        result$ci_upper <- bias_val + t_val * se_bias
+      }
     }
     if (interval %in% c("prediction", "both")) {
       se_pred <- sqrt(se_bias^2 + rg$sigma^2)
@@ -1487,7 +2582,9 @@ bias.mcr <- function(x, mdl, level = 0.95,
     class = c("mcr_bias", "data.frame"),
     method   = rg$method,
     interval = interval,
-    level    = level
+    level    = level,
+    ci_method = uncertainty$method %||% NULL,
+    bootstrap = uncertainty$bootstrap %||% NULL
   )
   x$bias <- result
   print(result)
@@ -1567,11 +2664,13 @@ plot.mcr <- function(x,
 
     cl <- conf.level %||% rg$conf.level %||% 0.95
 
-    # Regression line: candidate = (reference - intercept) / slope
-    ref_seq <- seq(min(x$reference), max(x$reference), length.out = 200)
-    cand_pred <- (ref_seq - rg$intercept) / rg$slope
+    # Regression line: candidate = intercept + slope * reference
+    ref_data <- rg$x_vals %||% x$reference
+    cand_data <- rg$y_vals %||% x$candidate
+    ref_seq <- seq(min(ref_data), max(ref_data), length.out = 200)
+    cand_pred <- rg$intercept + rg$slope * ref_seq
 
-    df <- data.frame(xv = x$reference, yv = x$candidate)
+    df <- data.frame(xv = ref_data, yv = cand_data)
     plot_df <- data.frame(x = ref_seq, y = cand_pred)
 
     show_ci <- interval %in% c("confidence", "both")
@@ -1586,15 +2685,13 @@ plot.mcr <- function(x,
     if ((show_ci || show_pi) && has_se) {
       n <- rg$n
       t_val <- qt(1 - (1 - cl) / 2, n - 2)
-      cand_at_ref <- cand_pred
       se_ref <- sqrt(rg$intercept_se^2 +
-                     cand_at_ref^2 * rg$slope_se^2 +
-                     2 * cand_at_ref * rg$cov_xy)
-      se_cand <- se_ref / abs(rg$slope)
+                     ref_seq^2 * rg$slope_se^2 +
+                     2 * ref_seq * rg$cov_xy)
 
       if (show_ci) {
-        ci_lower <- cand_pred - t_val * se_cand
-        ci_upper <- cand_pred + t_val * se_cand
+        ci_lower <- cand_pred - t_val * se_ref
+        ci_upper <- cand_pred + t_val * se_ref
         p <- p + ggplot2::geom_ribbon(
           data = data.frame(x = ref_seq, ymin = ci_lower, ymax = ci_upper),
           inherit.aes = FALSE,
@@ -1602,7 +2699,7 @@ plot.mcr <- function(x,
           fill = "steelblue", alpha = 0.2)
       }
       if (show_pi) {
-        se_pred <- sqrt(se_cand^2 + rg$sigma^2 / rg$slope^2)
+        se_pred <- sqrt(se_ref^2 + rg$sigma^2)
         pi_lower <- cand_pred - t_val * se_pred
         pi_upper <- cand_pred + t_val * se_pred
         p <- p + ggplot2::geom_ribbon(
@@ -1636,7 +2733,7 @@ plot.mcr <- function(x,
 
     x_vals <- ba$x_vals
     y_vals <- ba$y_vals
-    mean_diff <- ba$mean_diff
+    mean_diff <- if (!is.null(ba$center)) ba$center else ba$mean_diff
     loa_lower <- ba$loa[1L]
     loa_upper <- ba$loa[2L]
 
@@ -1653,9 +2750,19 @@ plot.mcr <- function(x,
       loa_upper_lo = loa_upper_ci[1L],
       loa_upper_hi = loa_upper_ci[2L]
     )
+    center_ci <- ba$center_ci %||% c(mean_diff, mean_diff)
+    center_ribbon_df <- data.frame(
+      x = c(x_rng[1L], x_rng[2L]),
+      center_lo = unname(center_ci[1L]),
+      center_hi = unname(center_ci[2L])
+    )
 
     p <- ggplot2::ggplot(df, ggplot2::aes(x = .data$xv, y = .data$yv)) +
       ggplot2::geom_point(size = 2, na.rm = TRUE) +
+      ggplot2::geom_ribbon(data = center_ribbon_df, inherit.aes = FALSE,
+                           ggplot2::aes(x = .data$x, ymin = .data$center_lo,
+                                        ymax = .data$center_hi),
+                           fill = "darkorange", alpha = 0.16) +
       ggplot2::geom_ribbon(data = ribbon_df, inherit.aes = FALSE,
                            ggplot2::aes(x = x, ymin = loa_lower_lo, ymax = loa_lower_hi),
                            fill = "steelblue", alpha = 0.15) +
@@ -1676,10 +2783,20 @@ plot.mcr <- function(x,
       ggplot2::theme(plot.title = ggplot2::element_text(hjust = 0.5))
 
     label_y <- max(y_vals, na.rm = TRUE)
+    center_name <- switch(ba$method, nonparametric = "Median",
+                          hodges_lehmann = "HL pseudomedian", "Mean")
+    center_conf_pct <- if (identical(ba$method, "nonparametric"))
+      ba$center_ci_coverage * 100 else ba$conf.level * 100
     p <- p + ggplot2::annotate("text",
                                 x = min(x_vals, na.rm = TRUE),
                                 y = label_y,
-                                label = sprintf("Mean = %s", .format_num(mean_diff)),
+                                label = sprintf(
+                                  "%s = %s (%.0f%% CI %s to %s)",
+                                  center_name, .format_num(mean_diff),
+                                  center_conf_pct,
+                                  .format_num(center_ci[1L]),
+                                  .format_num(center_ci[2L])
+                                ),
                                 hjust = 0, vjust = 1.5, size = 3.5)
     print(p)
     return(invisible(p))
@@ -1696,10 +2813,10 @@ plot.mcr <- function(x,
     cl <- conf.level %||% rg$conf.level %||% 0.95
 
     # Cover the entire data range
-    x_range <- range(x$candidate, na.rm = TRUE)
+    x_range <- range(x$reference, na.rm = TRUE)
     x_seq <- seq(x_range[1L], x_range[2L], length.out = 200)
-    pred_ref_seq <- rg$intercept + rg$slope * x_seq
-    bias_seq <- x_seq - pred_ref_seq
+    pred_candidate_seq <- rg$intercept + rg$slope * x_seq
+    bias_seq <- pred_candidate_seq - x_seq
 
     plot_df <- data.frame(x = x_seq, bias = bias_seq)
 
@@ -1747,7 +2864,7 @@ plot.mcr <- function(x,
     # Annotate MDL points: prefer x$bias$mdl, fall back to mdl argument
     mdl_vals <- x$bias$mdl %||% mdl
     if (!is.null(mdl_vals)) {
-      bias_at_mdl <- mdl_vals - (rg$intercept + rg$slope * mdl_vals)
+      bias_at_mdl <- (rg$intercept + rg$slope * mdl_vals) - mdl_vals
       point_df <- data.frame(x = mdl_vals, bias = bias_at_mdl)
       p <- p + ggplot2::geom_point(data = point_df, inherit.aes = FALSE,
                                     ggplot2::aes(x = x, y = bias),
@@ -1755,7 +2872,7 @@ plot.mcr <- function(x,
     }
 
     p <- p +
-      ggplot2::labs(x = x$candidate_name,
+      ggplot2::labs(x = x$reference_name,
                     y = sprintf("Bias (%s - %s)", x$candidate_name, x$reference_name),
                     title = paste0("Bias Plot (", rg$method, ")")) +
       ggplot2::theme_bw() +

@@ -11,7 +11,9 @@ replicate_to_mean(data, x, y, weights = NULL, na.rm = TRUE)
 
 \item{x}{x column name (grouping variable)}
 
-\item{y}{y column name (response variable)}
+\item{y}{One or more y column names (response variables). A single
+response retains the historical \code{y_mean}, \code{y_sd}, and \code{y_n} column names;
+multiple responses use \verb{<name>_mean}, \verb{<name>_sd}, and \verb{<name>_n}.}
 
 \item{weights}{weighting method: NULL / "n" / "1/sd" / "1/sd^2"
 NULL     -- summary only, no weight column
@@ -24,9 +26,9 @@ NULL     -- summary only, no weight column
 \value{
 A data.frame with columns:
 \item{x}{grouping variable}
-\item{y_mean}{group mean}
-\item{y_sd}{group standard deviation}
-\item{y_n}{number of observations per group}
+\item{y_mean, y_sd, y_n}{Historical names used for one response.}
+\item{\if{html}{\out{<name>}}_mean, \if{html}{\out{<name>}}_sd, \if{html}{\out{<name>}}_n}{Names used for each response when
+two or more response columns are supplied.}
 \item{weight}{(only when weights is specified) weight values}
 Attributes: call, weights (method name), x_col, y_col
 }

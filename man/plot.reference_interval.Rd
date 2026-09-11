@@ -19,3 +19,9 @@ effect.
 One panel per method: jitter strip chart overlaid with
 reference interval limits, endpoints, and CI error bars.
 }
+\examples{
+set.seed(11)
+d <- data.frame(value = rnorm(120, 100, 15))
+ri <- reference_interval(d, "value")
+plot(ri)
+}

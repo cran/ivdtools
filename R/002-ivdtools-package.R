@@ -7,7 +7,7 @@
 #'
 #' @keywords internal
 #' @importFrom rlang .data
-#' @importFrom stats addmargins binomial cor density df.residual fitted pbeta
+#' @importFrom stats addmargins binomial cor dbinom density df.residual fitted pbeta
 #'   pbinom plogis pnorm predict.glm pt qbeta qbinom sigma time uniroot
 #' @importFrom utils tail
 "_PACKAGE"

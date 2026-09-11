@@ -2,71 +2,75 @@
 % Please edit documentation in R/013-sample-size.R
 \name{sample_size_proportion}
 \alias{sample_size_proportion}
-\title{Single-arm target value test -- sample size / significance level / power}
+\title{Sample size for a single-proportion target-value test}
 \usage{
 sample_size_proportion(
-  p0 = 0.2,
-  p1 = 0.35,
-  n = NULL,
-  alpha = NULL,
-  power = NULL,
+  p0,
+  p1,
+  alpha = 0.05,
+  power = 0.8,
   alternative = c("greater", "less", "two.sided"),
-  method = c("wilson", "wald", "wald-cc", "agresti-coull", "jeffreys", "wilson-cc",
-    "clopper-pearson"),
-  n.max = 1e+06,
-  tol = 1e-08
+  test = c("exact", "score", "score-cc", "wald", "wald-cc", "agresti-coull", "jeffreys"),
+  power_method = c("binomial", "normal"),
+  n.max = 1e+06
 )
 }
 \arguments{
-\item{p0}{Target (null hypothesis) proportion. Must be in (0, 1).}
+\item{p0}{Null or target proportion in \verb{(0, 1)}.}
 
-\item{p1}{Expected (alternative hypothesis) proportion. Must be in (0, 1).}
+\item{p1}{Anticipated proportion under the alternative in \verb{(0, 1)}.}
 
-\item{n}{Sample size (integer). Leave \code{NULL} to compute it.}
+\item{alpha}{Target significance level in \verb{(0, 1)}.}
 
-\item{alpha}{Significance level (Type I error). Leave \code{NULL} to compute it.}
+\item{power}{Target power in \verb{(0, 1)}.}
 
-\item{power}{Desired test power (1 - Type II error). Leave \code{NULL} to compute it.}
+\item{alternative}{One of \code{"greater"}, \code{"less"}, or \code{"two.sided"}.}
 
-\item{alternative}{Direction of the alternative hypothesis.
-One of \code{"greater"}, \code{"less"}, or \code{"two.sided"}.}
+\item{test}{Rejection-region method. One of \code{"exact"}, \code{"score"},
+\code{"score-cc"}, \code{"wald"}, \code{"wald-cc"}, \code{"agresti-coull"}, or
+\code{"jeffreys"}.}
 
-\item{method}{Confidence interval method for test inversion.
-One of \code{"wald"}, \code{"wald-cc"}, \code{"wilson"},
-\code{"wilson-cc"}, \code{"agresti-coull"}, \code{"jeffreys"},
-or \code{"clopper-pearson"}.}
+\item{power_method}{Power calculation used to select the sample size:
+\code{"binomial"} enumerates the discrete binomial distribution and
+requires both actual alpha and actual power to meet their targets;
+\code{"normal"} uses the continuous normal approximation and is available
+for exact, Score, and Wald tests, with or without continuity correction.}
 
-\item{n.max}{Maximum sample size (only used when computing \code{n}).}
-
-\item{tol}{Tolerance passed to \code{\link{uniroot}} when solving \code{alpha}. Default 1e-8.}
+\item{n.max}{Maximum sample size considered. Default 1000000.}
 }
 \value{
-An object of class \code{sample_size_proportion}.
-\itemize{
-\item If computing \code{n}: returns an integer sample size.
-\item If computing \code{power}: returns a numeric power in \code{[0, 1]}.
-\item If computing \code{alpha}: returns a numeric significance level in \code{(0, 1)}.
-}
-Metadata is stored in attributes (\code{method}, \code{p0}, \code{p1}, \code{alpha},
-\code{power}, \code{x_crit}, \code{alternative}, \code{type}).
-Use \code{\link{print}} for full context.
+An object of class \code{sample_size_proportion}. The required
+sample size is available as \code{x$n}. The object also contains target
+and planning power, exact achieved power, actual alpha, and critical
+success counts.
 }
 \description{
-Given any \strong{two} of \code{\{n, alpha, power\}}, compute the third using a
-confidence-interval inversion approach for a one-sample proportion test
-against a known target value \code{p0}.
+Calculates the minimum sample size required to test a single proportion
+against a target value. The test statistic and the power-calculation method
+are selected independently. Regardless of the planning method, the returned
+result includes the exact binomial Type I error and power of the resulting
+discrete rejection region.
+}
+\details{
+\verb{test = "score", power_method = "normal"} uses the null variance for
+the alpha term and the alternative variance for the beta term. This is the
+normal-approximation procedure used by the CMDE target-value formula.
+With an infinite population, \code{test = "exact"} and \code{test = "score"} have
+the same normal-approximation formula, matching PASS. The test choice still
+determines the discrete rejection region used for the reported actual alpha
+and achieved power.
 }
 \examples{
-# Mode 1 -- compute n (given alpha and power)
-sample_size_proportion(p0 = 0.2, p1 = 0.35,
-                       alpha = 0.025, power = 0.8, method = "wilson")
+# Exact binomial design
+sample_size_proportion(
+  p0 = 0.2, p1 = 0.35, alpha = 0.05, power = 0.8,
+  alternative = "greater"
+)
 
-# Mode 2 -- compute power (given n and alpha)
-sample_size_proportion(p0 = 0.2, p1 = 0.35,
-                       n = 60, alpha = 0.025, method = "wald-cc")
-
-# Mode 3 -- compute alpha (given n and power)
-sample_size_proportion(p0 = 0.2, p1 = 0.35,
-                       n = 60, power = 0.8, method = "clopper-pearson")
+# CMDE continuous normal approximation
+sample_size_proportion(
+  p0 = 0.85, p1 = 0.90, alpha = 0.05, power = 0.8,
+  alternative = "two.sided", test = "score", power_method = "normal"
+)
 
 }

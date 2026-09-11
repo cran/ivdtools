@@ -1,4 +1,4 @@
-#' Precision variance component analysis — Sadler precision profile fitting based on VCA and VFP
+#' Precision variance component analysis -- Sadler precision profile fitting based on VCA and VFP
 #'
 #' @importFrom stats aggregate sd qnorm dnorm quantile qchisq
 #' @importFrom utils capture.output
@@ -24,6 +24,7 @@ NULL
 # Check data balance
 .check_balance <- function(data, group_vars) {
   if (!length(group_vars)) return(list(ratio = NA_real_, is_balanced = TRUE, warning = NULL))
+  if (!nrow(data)) return(list(ratio = NA_real_, is_balanced = TRUE, warning = NULL))
   factor_vars <- group_vars[sapply(group_vars, function(v) {
     !is.numeric(data[[v]]) || is.factor(data[[v]])
   })]
@@ -591,24 +592,48 @@ outlier.precision <- function(x, alpha = 0.05, method = c("grubbs", "iqr"), ...)
 
 #' @title Print normality test results
 #' @description
-#' Prints a table of Shapiro-Wilk test results per sample, including sample size,
-#' W statistic, and p-value.
+#' Prints the selected normality test result per sample, including the actual
+#' method, sample size, statistic name, statistic, and p-value.
 #' @param x \code{precision_normal} object
 #' @param ... Reserved arguments
 #' @return Invisibly returns \code{x}.
 #' @export
 print.precision_normal <- function(x, ...) {
-  cat("Normality test -- Shapiro-Wilk\n")
-  cat(sprintf("  %-12s  %8s  %10s  %s\n", "Sample", "n", "W", "p-value"))
-  cat(sprintf("  %s\n", paste(rep("-", 45), collapse = "")))
+  method_label <- function(method) {
+    switch(method,
+      shapiro = "Shapiro-Wilk", sw = "Shapiro-Wilk",
+      ad = "Anderson-Darling", lillie = "Lilliefors",
+      cvm = "Cramer-von Mises", "Unknown")
+  }
+  stat_name <- function(method) {
+    switch(method,
+      shapiro = "W", sw = "W", ad = "A", lillie = "D", cvm = "W", "statistic")
+  }
+
+  methods <- vapply(x, function(item) {
+    if (!is.list(item) || is.null(item$n)) return(NA_character_)
+    item$test_method %||% NA_character_
+  }, character(1))
+  methods <- methods[!is.na(methods)]
+  if (length(unique(methods)) == 1L) {
+    cat(sprintf("Normality test -- %s\n", method_label(unique(methods))))
+  } else {
+    cat("Normality test\n")
+  }
+  cat(sprintf("  %-12s  %8s  %-18s  %10s  %s\n", "Sample", "n", "Method", "Statistic", "p-value"))
+  cat(sprintf("  %s\n", paste(rep("-", 75), collapse = "")))
   for (nm in names(x)) {
     if (!is.list(x[[nm]]) || is.null(x[[nm]]$n)) next
-    sw <- x[[nm]]$W
-    pv <- x[[nm]]$p_value
-    nn <- x[[nm]]$n
-    sw_str <- if (is.na(sw)) "  --" else sprintf("%.4f", sw)
+    item <- x[[nm]]
+    method <- item$test_method %||% if (!is.null(item$W)) "shapiro" else NA_character_
+    stat <- item$statistic %||% item$W
+    name <- item$statistic_name %||% stat_name(method)
+    pv <- item$p_value
+    nn <- item$n
+    method_str <- if (is.na(method)) "--" else method_label(method)
+    stat_str <- if (is.na(stat)) "--" else sprintf("%s=%.4f", name, stat)
     pv_str <- if (is.na(pv)) "  --" else sprintf("%.4f", pv)
-    cat(sprintf("  %-12s  %8d  %10s  %s\n", nm, nn, sw_str, pv_str))
+    cat(sprintf("  %-12s  %8d  %-18s  %10s  %s\n", nm, nn, method_str, stat_str, pv_str))
   }
   invisible(x)
 }
@@ -624,7 +649,10 @@ print.precision_normal <- function(x, ...) {
 #' @param level Confidence level, default \code{0.95}
 #' @param ... Reserved arguments
 #'
-#' @return Updated \code{precision} object with results stored in \code{$normal}
+#' @return Updated \code{precision} object with results stored in \code{$normal}.
+#'   Each sample entry contains \code{test_method}, \code{statistic_name},
+#'   \code{statistic}, \code{p_value}, and \code{n}; \code{W} is retained as a
+#'   legacy alias only for Shapiro-Wilk results.
 #'
 #' @export
 #' @examples
@@ -652,13 +680,27 @@ normal.precision <- function(x, method = c("auto", "shapiro", "sw", "ad", "lilli
 
     if (n >= 3L && n <= 5000L && stats::sd(y) > 0) {
       nt <- normal_test(data.frame(y = y), col = "y", method = method, level = level)
-      sw <- nt$statistic
+      test_method <- nt$test_method
+      statistic <- nt$statistic
+      statistic_name <- switch(test_method,
+        shapiro = "W", sw = "W", ad = "A", lillie = "D", cvm = "W",
+        "statistic"
+      )
       pv <- nt$p_value
     } else {
-      sw <- NA_real_
+      test_method <- NA_character_
+      statistic <- NA_real_
+      statistic_name <- NA_character_
       pv <- NA_real_
     }
-    out[[sname]] <- list(W = sw, p_value = pv, n = n)
+    out[[sname]] <- list(
+      test_method = test_method,
+      statistic_name = statistic_name,
+      statistic = statistic,
+      W = if (identical(test_method, "shapiro") || identical(test_method, "sw")) statistic else NA_real_,
+      p_value = pv,
+      n = n
+    )
   }
 
   x$normal <- structure(out, class = "precision_normal")
@@ -683,13 +725,19 @@ print.precision_vc <- function(x, ...) {
 
 #' S3 variance component estimation method
 #'
-#' For each sample, run \code{VCA::anovaVCA()} to estimate variance components,
-#' compute standard deviation (SD), coefficient of variation (CV%), and their
-#' percentage of total variance. Results are stored in the \code{$results} and \code{$vc} slots.
+#' For each sample, run VCA (\code{VCA::anovaVCA} for balanced designs / ANOVA,
+#' or \code{VCA::remlVCA} for REML) to estimate variance components, compute SD,
+#' CV%, and their percentage of total variance. Results are stored in the
+#' \code{$results} and \code{$vc} slots.
 #'
 #' @param x \code{precision} object
 #' @param digits Number of decimal places, default \code{4}
-#' @param ... Additional arguments passed to \code{VCA::anovaVCA()} (e.g. \code{NegVC}, \code{conf.level})
+#' @param method Estimation method: \code{"auto"} (default) chooses per sample
+#'   group \code{anovaVCA} when the design is balanced and \code{remlVCA}
+#'   otherwise, using \code{VCA::isBalanced()} (VCA's own balancedness
+#'   criterion); \code{"anova"} forces ANOVA, \code{"reml"} forces REML.
+#' @param ... Additional arguments passed to \code{VCA::anovaVCA()} /
+#'   \code{VCA::remlVCA()} (e.g. \code{NegVC}, \code{conf.level})
 #'
 #' @return Updated \code{precision} object, \code{$results} contains per-sample VCA results,
 #'   \code{$vc} is the summary variance component table
@@ -699,8 +747,9 @@ print.precision_vc <- function(x, ...) {
 #'   data(VCAdata1, package = "VCA")
 #'   obj <- precision(VCAdata1, y ~ day/run, by = "sample")
 #'   obj <- variance(obj)
-variance.precision <- function(x, digits = 4, ...) {
+variance.precision <- function(x, digits = 4, method = c("auto", "anova", "reml"), ...) {
   .require_pkg("VCA")
+  method <- match.arg(method)
 
   form <- x$form
   data <- x$data
@@ -727,10 +776,22 @@ variance.precision <- function(x, digits = 4, ...) {
     df <- df[y_ok, , drop = FALSE]
     y <- y[y_ok]
 
+    # resolve estimation method for this group (balancedness judged by VCA::isBalanced)
+    resolved <- if (method == "auto") {
+      if (tryCatch(VCA::isBalanced(form, df), error = function(e) TRUE)) "anova" else "reml"
+    } else {
+      method
+    }
+    fit_args <- list(...)
+    if (resolved == "reml") {
+      # remlVCA has no ANOVA-only arguments (NegVC, VarVC.method, MME)
+      fit_args[c("NegVC", "VarVC.method", "MME")] <- NULL
+    }
+    fit_fun <- getExportedValue("VCA", if (resolved == "reml") "remlVCA" else "anovaVCA")
     vca_obj <- tryCatch(
-      suppressMessages(VCA::anovaVCA(form, Data = df, ...)),
+      suppressMessages(do.call(fit_fun, c(list(form = form, Data = df), fit_args))),
       error = function(e) {
-        warning("VCA::anovaVCA failed for sample '", sname, "': ", e$message)
+        warning("VCA::", resolved, " failed for sample '", sname, "': ", e$message)
         NULL
       })
 
@@ -756,7 +817,7 @@ variance.precision <- function(x, digits = 4, ...) {
     list(sample = sname, n = sum(y_ok), mean = .safe_mean(y),
       sd = .safe_sd(y), cv = .safe_sd(y) / .safe_mean(y) * 100,
       anova = an, vc = vc, sd_comp = sd_comp, cv_comp = cv_comp,
-      vcov = vcov, vca = vca_obj)
+      vcov = vcov, vca = vca_obj, method = resolved)
   })
 
   names(results) <- names(split_list)
@@ -771,6 +832,7 @@ variance.precision <- function(x, digits = 4, ...) {
       vc_rows[[length(vc_rows) + 1L]] <- data.frame(sample = r$sample,
         component = rownames(an)[i], VC = an[i, "VC"],
         `%Total` = an[i, "%Total"], SD = an[i, "SD"], `CV[%]` = an[i, "CV[%]"],
+        Method = r$method,
         check.names = FALSE, stringsAsFactors = FALSE)
     }
   }
@@ -787,9 +849,244 @@ variance.precision <- function(x, digits = 4, ...) {
   invisible(x)
 }
 
-# Backward compatibility alias
+#' Backward-compatible alias for variance.precision
+#'
+#' @param x A `precision` object.
+#' @param digits Number of decimal places, default `4`.
+#' @param method Estimation method: `"auto"`, `"anova"`, or
+#'   `"reml"`.
+#' @param ... Additional arguments passed to the underlying VCA method.
+#' @return The same result as \code{\link{variance.precision}}: an updated
+#'   \code{precision} object, invisibly.
+#' @examples
+#'   data(VCAdata1, package = "VCA")
+#'   obj <- precision(VCAdata1, y ~ day/run, by = "sample")
+#'   obj <- vc(obj)
 #' @export
 vc.precision <- variance.precision
+
+.precision_term_key <- function(x) {
+  x <- as.character(x)
+  vapply(strsplit(x, ":", fixed = TRUE), function(parts) {
+    paste(sort(parts), collapse = ":")
+  }, character(1))
+}
+
+.precision_component_index <- function(available, requested) {
+  match(.precision_term_key(requested), .precision_term_key(available))
+}
+
+.precision_combined_interval <- function(result, components, alpha = 0.05) {
+  if (is.null(result$vc) || is.null(names(result$vc)))
+    stop("Variance components are unavailable for sample '", result$sample,
+         "'.", call. = FALSE)
+
+  vc_index <- .precision_component_index(names(result$vc), components)
+  if (anyNA(vc_index)) {
+    stop("Cannot form the requested combined variance for sample '",
+         result$sample, "'. Missing component(s): ",
+         paste(components[is.na(vc_index)], collapse = ", "), ".",
+         call. = FALSE)
+  }
+  estimate <- sum(as.numeric(result$vc[vc_index]))
+
+  covariance <- result$vcov
+  if (is.null(covariance) || is.null(rownames(covariance)) ||
+      is.null(colnames(covariance))) {
+    stop("The variance-component covariance matrix is unavailable for sample '",
+         result$sample, "'.", call. = FALSE)
+  }
+  row_index <- .precision_component_index(rownames(covariance), components)
+  col_index <- .precision_component_index(colnames(covariance), components)
+  if (anyNA(row_index) || anyNA(col_index)) {
+    stop("The variance-component covariance matrix does not contain all ",
+         "components required for sample '", result$sample, "'.",
+         call. = FALSE)
+  }
+  variance <- sum(covariance[row_index, col_index, drop = FALSE])
+
+  if (!is.finite(estimate) || estimate < 0 ||
+      !is.finite(variance) || variance <= 0) {
+    return(c(estimate = sqrt(max(estimate, 0)), lower = NA_real_,
+             upper = NA_real_, df = NA_real_))
+  }
+
+  df <- 2 * estimate^2 / variance
+  lower_variance <- df * estimate / stats::qchisq(1 - alpha / 2, df)
+  upper_variance <- df * estimate / stats::qchisq(alpha / 2, df)
+  c(
+    estimate = sqrt(estimate),
+    lower = sqrt(max(lower_variance, 0)),
+    upper = sqrt(max(upper_variance, 0)),
+    df = df
+  )
+}
+
+#' Generate an EP05 precision summary table
+#'
+#' @param x A precision object after \code{variance()} has been run.
+#' @param day Name of the day (or equivalent) design variable.
+#' @param run Name of the run variable, when present.
+#' @param site Name of the site variable for a multisite design.
+#' @param table One of \code{"simple"}, \code{"detailed"}, or \code{"CI"}.
+#' @param digits Number of decimal places.
+#' @param ... Reserved for future extensions.
+#' @return A data.frame containing the requested report table.
+#' @details Interaction terms are matched independently of the textual order
+#'   of their factors. For a multisite design, within-laboratory precision is
+#'   formed from the within-site components (for example, `site:day + error`),
+#'   whereas reproducibility includes the between-site component. With
+#'   `table = "CI"`, confidence intervals for combined components use the
+#'   variance-component covariance matrix and a Satterthwaite approximation.
+#' @examples
+#' if (requireNamespace("VCA", quietly = TRUE)) {
+#'   data(VCAdata1, package = "VCA")
+#'   p <- precision(VCAdata1, y ~ day/run, by = "sample")
+#'   p <- variance(p)
+#'   report(p, day = "day", run = "run", table = "simple")
+#' }
+#' @export
+report.precision <- function(x, day, run = NULL, site = NULL,
+                             table = c("simple", "detailed", "CI"), digits = 4L, ...) {
+  if (!inherits(x, "precision")) stop("x must be a 'precision' object.", call. = FALSE)
+  if (is.null(x$results)) {
+    stop("Precision variance components have not been computed. Run variance(x) before report(x).", call. = FALSE)
+  }
+  table <- match.arg(table, c("simple", "detailed", "CI"))
+  if (!is.numeric(digits) || length(digits) != 1L || is.na(digits) || digits < 0)
+    stop("'digits' must be a non-negative number.", call. = FALSE)
+  rhs <- all.vars(x$form[[3L]])
+  mapped <- unique(c(day, run, site))
+  if (any(!is.character(mapped)) || any(!nzchar(mapped)))
+    stop("day/run/site must be variable names.", call. = FALSE)
+  extra <- setdiff(rhs, mapped)
+  if (length(extra)) stop("Unmapped design variables on the right-hand side of the formula: ",
+                          paste(extra, collapse = ", "),
+                          ". Map each variable explicitly to day, run, or site.", call. = FALSE)
+  multi <- !is.null(site)
+  if (is.null(day) || (!multi && is.null(run)))
+    stop("Specify 'day' explicitly. A single-site design also requires 'run'; ",
+         "a multisite design requires 'site'.", call. = FALSE)
+  term_labels <- attr(stats::terms(x$form), "term.labels")
+  observed <- sort(.precision_term_key(term_labels))
+  expected_raw <- if (!multi) c(day, paste(day, run, sep = ":")) else {
+    z <- c(site, paste(site, day, sep = ":"))
+    if (!is.null(run)) z <- c(z, paste(site, day, run, sep = ":"))
+    z
+  }
+  expected <- sort(.precision_term_key(expected_raw))
+  if (!setequal(observed, expected))
+    stop("The formula does not match a supported EP05 nested design. Observed terms: ",
+         paste(observed, collapse = ", "), "; expected terms: ",
+         paste(expected, collapse = ", "), ".", call. = FALSE)
+
+  getvc <- function(r, key) {
+    if (is.null(r$vc) || is.null(names(r$vc))) return(NA_real_)
+    index <- .precision_component_index(names(r$vc), key)
+    if (is.na(index)) NA_real_ else as.numeric(r$vc[[index]])
+  }
+  cv <- function(sd, mu) ifelse(is.finite(mu) && mu > 0, 100 * sd / mu, NA_real_)
+  run_key <- if (!is.null(run)) {
+    if (multi) paste(site, day, run, sep = ":") else paste(day, run, sep = ":")
+  } else NULL
+  day_key <- if (multi) paste(site, day, sep = ":") else day
+  site_key <- if (multi) site else NULL
+  within_lab_keys <- c("error", run_key, day_key)
+  reproducibility_keys <- c(within_lab_keys, site_key)
+
+  rows <- lapply(x$results, function(r) {
+    mu <- as.numeric(r$mean); n <- as.numeric(r$n)
+    required_keys <- reproducibility_keys
+    required_values <- vapply(required_keys, function(key) getvc(r, key), numeric(1))
+    if (anyNA(required_values)) {
+      stop("Variance components required by the EP05 mapping are missing for ",
+           "sample '", r$sample, "': ",
+           paste(required_keys[is.na(required_values)], collapse = ", "), ".",
+           call. = FALSE)
+    }
+    repvc <- getvc(r, "error")
+    brvc <- if (!is.null(run_key)) getvc(r, run_key) else NA_real_
+    bdvc <- getvc(r, day_key)
+    bsvc <- if (multi) getvc(r, site_key) else NA_real_
+    wl <- sqrt(sum(vapply(within_lab_keys, function(key) getvc(r, key), numeric(1))))
+    repro <- sqrt(sum(required_values))
+    data.frame(`Sample Description` = r$sample, `Mean Value` = mu, N = n,
+      `Repeatability SD` = sqrt(repvc), `%CV Repeatability` = cv(sqrt(repvc), mu),
+      `Between-Run SD` = sqrt(brvc), `%CV Between-Run` = cv(sqrt(brvc), mu),
+      `Between-Day SD` = sqrt(bdvc), `%CV Between-Day` = cv(sqrt(bdvc), mu),
+      `Between-Site SD` = sqrt(bsvc), `%CV Between-Site` = cv(sqrt(bsvc), mu),
+      `Within-Laboratory Precision SD` = wl, `%CV Within-Laboratory Precision` = cv(wl, mu),
+      `Reproducibility SD` = repro, `%CV Reproducibility` = cv(repro, mu), check.names = FALSE)
+  })
+  out <- do.call(rbind, rows); rownames(out) <- NULL
+  if (table == "simple") {
+    keep <- if (multi) c("Sample Description", "Mean Value", "Repeatability SD", "%CV Repeatability", "Reproducibility SD", "%CV Reproducibility") else c("Sample Description", "Mean Value", "Repeatability SD", "%CV Repeatability", "Within-Laboratory Precision SD", "%CV Within-Laboratory Precision")
+  } else if (table == "detailed") {
+    keep <- names(out)
+  } else {
+    if (is.null(x$ci) || !length(x$ci))
+      stop("Confidence intervals have not been computed. Run ci(x) before requesting table = \"CI\".", call. = FALSE)
+    component_map <- c(
+      "Repeatability" = "error",
+      "Between-Run" = if (!is.null(run_key)) run_key else NA_character_,
+      "Between-Day" = day_key,
+      "Between-Site" = if (multi) site_key else NA_character_,
+      "Reproducibility" = "total"
+    )
+    for (ci_type in c("SD", "CV")) {
+      ci_data <- x$ci[[ci_type]]
+      if (is.null(ci_data) || !nrow(ci_data)) next
+      ci_suffix <- if (ci_type == "SD") "SD" else "CV"
+      ci_keys <- .precision_term_key(ci_data$component)
+      for (nm in names(component_map)) {
+        key <- component_map[[nm]]
+        if (is.na(key)) next
+        z <- ci_data[ci_keys == .precision_term_key(key), , drop = FALSE]
+        if (nrow(z)) {
+          sample_index <- match(out$`Sample Description`, z$sample)
+          out[[paste(nm, ci_suffix, "Lower")]] <- z$lower[sample_index]
+          out[[paste(nm, ci_suffix, "Upper")]] <- z$upper[sample_index]
+        }
+      }
+    }
+
+    if (multi) {
+      within_lab_ci <- lapply(
+        x$results, .precision_combined_interval,
+        components = within_lab_keys, alpha = 0.05
+      )
+      within_lab_ci <- do.call(rbind, within_lab_ci)
+      sample_order <- match(
+        out$`Sample Description`,
+        vapply(x$results, `[[`, character(1), "sample")
+      )
+      out[["Within-Laboratory Precision SD Lower"]] <-
+        within_lab_ci[sample_order, "lower"]
+      out[["Within-Laboratory Precision SD Upper"]] <-
+        within_lab_ci[sample_order, "upper"]
+      out[["Within-Laboratory Precision CV Lower"]] <-
+        100 * within_lab_ci[sample_order, "lower"] / out$`Mean Value`
+      out[["Within-Laboratory Precision CV Upper"]] <-
+        100 * within_lab_ci[sample_order, "upper"] / out$`Mean Value`
+    } else {
+      for (ci_type in c("SD", "CV")) {
+        ci_data <- x$ci[[ci_type]]
+        if (is.null(ci_data) || !nrow(ci_data)) next
+        z <- ci_data[ci_data$component == "total", , drop = FALSE]
+        sample_index <- match(out$`Sample Description`, z$sample)
+        ci_suffix <- if (ci_type == "SD") "SD" else "CV"
+        out[[paste("Within-Laboratory Precision", ci_suffix, "Lower")]] <-
+          z$lower[sample_index]
+        out[[paste("Within-Laboratory Precision", ci_suffix, "Upper")]] <-
+          z$upper[sample_index]
+      }
+    }
+    keep <- names(out)
+  }
+  out <- out[, intersect(keep, names(out)), drop = FALSE]
+  num <- vapply(out, is.numeric, logical(1)); out[num] <- lapply(out[num], function(z) round(z, digits))
+  out
+}
 
 
 #' @title Print confidence intervals
@@ -822,6 +1119,11 @@ print.precision_ci <- function(x, ...) {
 #' @param ... Reserved arguments
 #'
 #' @return Updated \code{precision} object with results stored in \code{$ci}
+#' @details This method reports intervals for the fitted model components and
+#'   the total component. EP05 semantic combinations such as multisite
+#'   within-laboratory precision require the `day`, `run`, and `site` mapping
+#'   supplied to \code{\link{report.precision}} and are therefore constructed
+#'   by `report(x, ..., table = "CI")`.
 #'
 #' @export
 #' @examples
@@ -838,8 +1140,6 @@ ci.precision <- function(x, digits = 4, ...) {
   ci_types <- c("SD", "CV")
   ci_tables <- list()
   for (ci_type in ci_types) {
-    ci_label <- if (ci_type == "SD") "SD" else "%CV"
-
     # Inline original .precision_ci: extract CI table per sample via VCAinference
     ci_df <- tryCatch({
       out_list <- list()
@@ -901,8 +1201,6 @@ summary.precision <- function(object, ...) {
   if (!inherits(object, "precision"))
     stop("Input must be a 'precision' object.")
 
-  p <- object$print
-
   cat("\nPrecision analysis -- summary\n")
   cat(paste(rep("-", 40), collapse = ""), "\n\n")
 
@@ -938,23 +1236,23 @@ summary.precision <- function(object, ...) {
 # Profile model definitions
 
 .MODEL_FORMULAS <- c(
-  "1"  = "sigma^2 = b1",
-  "2"  = "sigma^2 = b1 * mu^2",
-  "3"  = "sigma^2 = b1 + b2 * mu",
-  "4"  = "sigma^2 = b1 * mu^K",
-  "5"  = "sigma^2 = b1 + b2 * mu^K",
-  "6"  = "sigma = b1 + b2 * mu",
-  "7"  = "sigma = b1 + b2 * mu^b3",
-  "8"  = "sigma^2 = b1 + b2 * mu^b3",
-  "9"  = "log(sigma^2) = b1 + b2 * log(mu)",
-  "10" = "sigma^2 = b1 * mu^b2")
+  "1"  = "sigma^2 = beta1",
+  "2"  = "sigma^2 = beta1 * u^2",
+  "3"  = "sigma^2 = beta1 + beta2 * u^2",
+  "4"  = "sigma^2 = (beta1 + beta2 * u)^2",
+  "5"  = "sigma^2 = beta1 + beta2 * u^K",
+  "6"  = "sigma^2 = beta1 + beta2 * u + beta3 * u^J",
+  "7"  = "sigma^2 = beta1 + beta2 * u^J",
+  "8"  = "sigma^2 = (beta1 + beta2 * u)^J",
+  "9"  = "sigma^2 = beta1 * u^J",
+  "10" = "CV = beta1 * u^J")
 
 .MODEL_TYPES <- c(
-  "1"  = "Constant SD",           "2"  = "Constant CV",
-  "3"  = "Linear (variance)",     "4"  = "Power (fixed K)",
-  "5"  = "Power (fixed K, +intercept)", "6"  = "Linear (SD)",
-  "7"  = "Power (SD)",            "8"  = "Power (variance)",
-  "9"  = "Exponential (log-log)", "10" = "Power (full)")
+  "1"  = "Constant variance",         "2"  = "Constant CV",
+  "3"  = "Mixed (const + prop var)",  "4"  = "Constrained power (const exponent)",
+  "5"  = "Alternative constrained power", "6"  = "Unconstrained power (with min)",
+  "7"  = "Alternative unconstrained power", "8"  = "Unconstrained power (Sadler default)",
+  "9"  = "CLSI EP17-like",           "10" = "CLSI EP17 exact (log-log)")
 
 # Internal Sadler precision profile fitting (10 candidate models)
 .sadler <- function(df, type = c("sd", "cv"), model.no = 1:10, K = 2, quiet = TRUE) {
@@ -996,11 +1294,11 @@ summary.precision <- function(object, ...) {
   if (is.null(est) || !length(est)) return(template)
   eq <- template
   for (i in seq_along(est))
-    eq <- gsub(paste0("b", i), formatC(est[i], digits = 4, format = "f"), eq, fixed = TRUE)
+    eq <- gsub(paste0("beta", i), formatC(est[i], digits = 4, format = "f"), eq, fixed = TRUE)
   eq
 }
 
-# Helper: compute R² for the best model (on the variance scale)
+# Helper: compute R^2 for the best model (on the variance scale)
 .model_rsq <- function(f) {
   best_key <- paste0("model", sub("Model_", "", f$best))
   best_mod <- f$models[[best_key]]

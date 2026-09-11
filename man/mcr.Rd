@@ -4,19 +4,39 @@
 \alias{mcr}
 \title{mcr constructor}
 \usage{
-mcr(data, id, candidate, reference, weights = NULL)
+mcr(
+  data,
+  id,
+  candidate,
+  reference,
+  weights = NULL,
+  candidate_sd = NULL,
+  reference_sd = NULL,
+  candidate_n = NULL,
+  reference_n = NULL
+)
 }
 \arguments{
 \item{data}{Data frame with id, candidate, reference columns}
 
 \item{id}{ID variable name (character), used to identify samples}
 
-\item{candidate}{Test method variable name (character, method under evaluation)}
+\item{candidate}{Candidate/test method variable name (character), used as
+the response (Y) throughout regression and plotting.}
 
-\item{reference}{Reference method variable name (character, standard method)}
+\item{reference}{Reference/comparative method variable name (character),
+used as the predictor (X) throughout regression and plotting.}
 
 \item{weights}{Optional column name (character) in data containing non-negative finite
 numeric weights for weighted regression. Default NULL (no weighting).}
+
+\item{candidate_sd, reference_sd}{Optional column names containing within-sample
+SDs for summarized replicate data. Supply both when \code{lambda = "replicates"}
+will be used with one mean pair per sample.}
+
+\item{candidate_n, reference_n}{Optional column names containing replicate
+counts for summarized data. Supply both or neither. Without them, equal
+replicate counts are assumed and cancel from the variance ratio.}
 }
 \value{
 Returns an S3 "mcr" object containing:
@@ -27,10 +47,13 @@ Returns an S3 "mcr" object containing:
 \item{candidate_name / reference_name}{Method column names}
 \item{n}{Number of complete pairs}
 \item{complete_idx}{Row indices of complete pairs in the original data}
-and analysis result storage slots: $correlation, $regression, $outlier, $bland_altman
+and analysis result storage slots: $correlation, $regression,
+$outlier, $bland_altman
 }
 \description{
-Create a method comparison regression (mcr) object containing sample IDs, test method, and reference method data.
+Create a method comparison regression (mcr) object containing one summarized
+row per sample ID. Raw replicate rows must first be summarized with
+\code{\link[=replicate_to_mean]{replicate_to_mean()}} or by the user.
 }
 \examples{
   df <- data.frame(sid = 1:30,
